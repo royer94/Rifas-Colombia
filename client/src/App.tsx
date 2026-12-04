@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminLoginPage, AdminProfile } from './pages/AdminLoginPage';
 import { AdminRaffleManagePage } from './pages/AdminRaffleManagePage';
+import { AdminUsersPage } from './pages/AdminUsersPage';
 import { HomePage } from './pages/HomePage';
 import { PublicRafflePage } from './pages/PublicRafflePage';
 import { TermsPage } from './pages/TermsPage';
@@ -58,6 +59,10 @@ function AdminRoutes() {
         }
       />
       <Route path="/rifas/:id" element={<AdminRaffleManagePage />} />
+      <Route
+        path="/usuarios"
+        element={admin.username === 'admin' ? <AdminUsersPage /> : <Navigate to="/admin" replace />}
+      />
       <Route path="*" element={<Navigate to="/admin" replace />} />
     </Routes>
   );

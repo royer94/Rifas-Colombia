@@ -13,9 +13,51 @@ import {
   requireAdmin,
   setSessionCookie,
 } from '../middleware/auth.js';
-import { normalizeText } from '../utils/validation.js';
+import { normalizePhone, normalizeText } from '../utils/validation.js';
 
 export const authRouter = Router();
+
+authRouter.post('/forgot', async (req, res, next) => {
+  try {
+    const contactName = normalizeText(req.body?.contactName, 100);
+    const phone = normalizePhone(req.body?.contactPhone);
+    const usernameHint = normalizeText(req.body?.username, 32);
+
+    if (contactName.length < 2) {
+      res.status(400).json({ error: 'Escribe tu nombre.' });
+      return;
+    }
+    if (!phone) {
+      res.status(400).json({
+        error: 'Ingresa tu WhatsApp colombiano de 10 dígitos para poder contactarte (ej: 3001234567).',
+      });
+      return;
+    }
+
+    const db = getDb();
+    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const recent = await db.queryOne<{ total: number | string }>(
+      'SELECT COUNT(*) AS total FROM password_reset_requests WHERE contact_phone = ? AND created_at > ?',
+      [phone, since]
+    );
+    if (Number(recent?.total ?? 0) >= 3) {
+      res.status(429).json({
+        error: 'Ya enviaste varias solicitudes. Espera un rato; el administrador te contactará por WhatsApp.',
+      });
+      return;
+    }
+
+    await db.execute(
+      `INSERT INTO password_reset_requests (contact_name, contact_phone, username_hint, status, created_at)
+       VALUES (?, ?, ?, 'pending', ?)`,
+      [contactName, phone, usernameHint, new Date().toISOString()]
+    );
+
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
 
 authRouter.post('/login', async (req, res, next) => {
   try {

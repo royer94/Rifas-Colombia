@@ -14,6 +14,7 @@ import {
   Ticket,
   Trash2,
   Trophy,
+  Users,
   X,
 } from 'lucide-react';
 import { AdminRaffleFormInitial, RaffleFormModal } from '../components/RaffleFormModal';
@@ -153,6 +154,15 @@ export function AdminDashboardPage({
           </div>
 
           <div className="flex items-center gap-2">
+            {admin.username === 'admin' && (
+              <Link
+                to="/admin/usuarios"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3 py-2 text-xs sm:text-sm font-semibold text-indigo-800"
+              >
+                <Users className="w-4 h-4" />
+                <span>Usuarios</span>
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import { ApiError, apiFetch } from '../utils/api';
+import { ForgotPasswordForm } from './ForgotPasswordForm';
 
 export interface AdminProfile {
   id: number;
@@ -21,6 +22,7 @@ export function AdminLoginPage({ onAuthenticated }: AdminLoginPageProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +48,10 @@ export function AdminLoginPage({ onAuthenticated }: AdminLoginPageProps) {
       setSubmitting(false);
     }
   };
+
+  if (forgotOpen) {
+    return <ForgotPasswordForm onBack={() => setForgotOpen(false)} />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
@@ -162,6 +168,18 @@ export function AdminLoginPage({ onAuthenticated }: AdminLoginPageProps) {
             </span>
           </button>
         </form>
+
+        {mode === 'login' && (
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              onClick={() => setForgotOpen(true)}
+              className="text-sm font-bold text-indigo-600 hover:text-indigo-800 underline"
+            >
+              ¿Olvidaste tu usuario o contraseña?
+            </button>
+          </div>
+        )}
 
         <div className="mt-5 pt-4 border-t border-slate-100 text-center">
           <Link to="/" className="text-sm font-semibold text-indigo-600 hover:text-indigo-800">

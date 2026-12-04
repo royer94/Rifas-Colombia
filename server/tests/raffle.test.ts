@@ -329,4 +329,54 @@ describe('Flujo completo de Rifas Colombia', () => {
     );
     assert.equal(row, undefined);
   });
+
+  it('permite solicitar recuperación de acceso y al admin principal generar clave temporal', async () => {
+    // Otro usuario no puede entrar a /api/admin/users
+    const forbidden = await request('/api/admin/users', { cookie: secondAdminCookie });
+    assert.equal(forbidden.status, 403);
+
+    // Usuario solicita recuperación de contraseña
+    const forgotRes = await request('/api/admin/auth/forgot', {
+      method: 'POST',
+      body: JSON.stringify({
+        contactName: 'Otro Organizador',
+        contactPhone: '3157778899',
+        username: 'otro_admin',
+      }),
+    });
+    assert.equal(forgotRes.status, 201);
+
+    // El admin principal ve la solicitud y el candidato
+    const listUsers = await request('/api/admin/users', { cookie: adminCookie });
+    assert.equal(listUsers.status, 200);
+    assert.ok(listUsers.json.users.length >= 2);
+    assert.equal(listUsers.json.requests.length, 1);
+    const reqItem = listUsers.json.requests[0];
+    assert.equal(reqItem.candidates[0].username, 'otro_admin');
+
+    // Genera clave temporal y resuelve solicitud
+    const targetUserId = reqItem.candidates[0].id;
+    const resetRes = await request(`/api/admin/users/${targetUserId}/reset-password`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ requestId: reqItem.id }),
+    });
+    assert.equal(resetRes.status, 200);
+    assert.ok(resetRes.json.tempPassword.length >= 8);
+
+    // La sesión vieja de otro_admin fue revocada
+    const oldSessionCheck = await request('/api/admin/auth/me', { cookie: secondAdminCookie });
+    assert.equal(oldSessionCheck.status, 401);
+
+    // Inicia sesión con la clave temporal y recibe mustChangePassword = true
+    const tempLogin = await request('/api/admin/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'otro_admin',
+        password: resetRes.json.tempPassword,
+      }),
+    });
+    assert.equal(tempLogin.status, 200);
+    assert.equal(tempLogin.json.admin.mustChangePassword, true);
+  });
 });

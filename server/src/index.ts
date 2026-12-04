@@ -8,6 +8,7 @@ import { runMigrations } from './db/migrate.js';
 import { seedInitialAdmin } from './db/seed.js';
 import { authRouter } from './routes/auth.js';
 import { adminRafflesRouter } from './routes/adminRaffles.js';
+import { adminUsersRouter } from './routes/adminUsers.js';
 import { publicRouter } from './routes/public.js';
 import { releaseExpiredNumbers } from './services/expiration.js';
 
@@ -69,6 +70,7 @@ export function createApp(options: { serveStatic?: boolean } = {}) {
   app.use('/api/public', publicRouter);
   app.use('/api/admin/auth', authRouter);
   app.use('/api/admin/raffles', adminRafflesRouter);
+  app.use('/api/admin/users', adminUsersRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Ruta de API no encontrada.' });
