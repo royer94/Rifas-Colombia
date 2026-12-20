@@ -5,6 +5,7 @@ import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AdminLoginPage, AdminProfile } from './pages/AdminLoginPage';
 import { AdminRaffleManagePage } from './pages/AdminRaffleManagePage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
+import { ExplorePage } from './pages/ExplorePage';
 import { HomePage } from './pages/HomePage';
 import { PublicRafflePage } from './pages/PublicRafflePage';
 import { TermsPage } from './pages/TermsPage';
@@ -73,6 +74,7 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        <Route path="/explorar" element={<ExplorePage />} />
         <Route path="/r/:slug" element={<PublicRafflePage />} />
         <Route path="/politicas" element={<TermsPage />} />
         <Route path="/admin/*" element={<AdminRoutes />} />

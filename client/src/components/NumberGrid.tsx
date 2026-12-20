@@ -1,4 +1,5 @@
-import { CheckCircle2, Clock, Sparkles, Trophy } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CheckCircle2, Clock, Search, Sparkles, Trophy } from 'lucide-react';
 
 export type NumberStatus = 'available' | 'pending' | 'paid';
 
@@ -26,92 +27,186 @@ export function NumberGrid({
   activeInspectNumber = null,
   onNumberClick,
 }: NumberGridProps) {
-  const selectedSet = new Set(selectedNumbers);
+  const selectedSet = useMemo(() => new Set(selectedNumbers), [selectedNumbers]);
+  const isLargeBoard = numbers.length > 100;
+
+  const [activeBlock, setActiveBlock] = useState(0);
+  const [searchNum, setSearchNum] = useState('');
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+
+  const blocks = useMemo(() => {
+    if (!isLargeBoard) return [];
+    const out: Array<{ index: number; label: string; availableCount: number }> = [];
+    for (let i = 0; i < numbers.length; i += 100) {
+      const slice = numbers.slice(i, i + 100);
+      const start = slice[0]?.number ?? '';
+      const end = slice[slice.length - 1]?.number ?? '';
+      out.push({
+        index: i / 100,
+        label: `${start}–${end}`,
+        availableCount: slice.filter((n) => n.status === 'available').length,
+      });
+    }
+    return out;
+  }, [isLargeBoard, numbers]);
+
+  const visibleNumbers = useMemo(() => {
+    const q = searchNum.trim();
+    if (q) {
+      return numbers.filter(
+        (n) => n.number.includes(q) && (!onlyAvailable || n.status === 'available')
+      );
+    }
+    if (!isLargeBoard) {
+      return onlyAvailable ? numbers.filter((n) => n.status === 'available') : numbers;
+    }
+    const slice = numbers.slice(activeBlock * 100, activeBlock * 100 + 100);
+    return onlyAvailable ? slice.filter((n) => n.status === 'available') : slice;
+  }, [activeBlock, isLargeBoard, numbers, onlyAvailable, searchNum]);
 
   return (
-    <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 sm:gap-2.5">
-      {numbers.map((item) => {
-        const isSelected = selectedSet.has(item.number);
-        const isWinner = winningNumber === item.number;
-        const isInspected = activeInspectNumber === item.number;
-        const isTaken = item.status !== 'available';
-        const isClickable = !disabled && (allowClickTaken || !isTaken);
+    <div className="space-y-3">
+      {isLargeBoard && (
+        <div className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={searchNum}
+                onChange={(e) => setSearchNum(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                placeholder="Buscar número exacto (ej: 347)..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={onlyAvailable}
+                onChange={(e) => setOnlyAvailable(e.target.checked)}
+                className="w-4 h-4 rounded"
+              />
+              <span>Solo disponibles</span>
+            </label>
+          </div>
 
-        let containerClasses =
-          'bg-white border-slate-300 text-slate-900 hover:border-indigo-500 hover:bg-indigo-50/40 active:scale-[0.97]';
-        let statusLabel = 'Disponible';
+          {!searchNum.trim() && (
+            <div className="flex flex-wrap gap-1.5">
+              {blocks.map((b) => (
+                <button
+                  key={b.index}
+                  type="button"
+                  onClick={() => setActiveBlock(b.index)}
+                  className={`rounded-xl px-2.5 py-1.5 text-xs font-bold border transition ${
+                    activeBlock === b.index
+                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {b.label}{' '}
+                  <span className="opacity-75 font-semibold">({b.availableCount})</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-        if (item.status === 'pending') {
-          containerClasses =
-            'bg-amber-100 border-amber-400 text-amber-950 ' +
-            (allowClickTaken ? 'hover:bg-amber-200 active:scale-[0.97]' : 'cursor-not-allowed opacity-95');
-          statusLabel = 'Pendiente de pago';
-        } else if (item.status === 'paid') {
-          containerClasses =
-            'bg-emerald-100 border-emerald-500 text-emerald-950 ' +
-            (allowClickTaken ? 'hover:bg-emerald-200 active:scale-[0.97]' : 'cursor-not-allowed opacity-95');
-          statusLabel = 'Pagado';
-        } else if (isSelected) {
-          containerClasses =
-            'bg-indigo-600 border-indigo-700 text-white shadow-md ring-2 ring-indigo-300 active:scale-[0.97]';
-          statusLabel = 'Seleccionado';
-        }
+      {visibleNumbers.length === 0 ? (
+        <p className="text-center text-sm text-slate-500 py-6">
+          No hay números que coincidan con tu búsqueda.
+        </p>
+      ) : (
+        <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 sm:gap-2.5">
+          {visibleNumbers.map((item) => {
+            const isSelected = selectedSet.has(item.number);
+            const isWinner = winningNumber === item.number;
+            const isInspected = activeInspectNumber === item.number;
+            const isTaken = item.status !== 'available';
+            const isClickable = !disabled && (allowClickTaken || !isTaken);
 
-        if (isWinner) {
-          containerClasses += ' ring-4 ring-yellow-400 border-yellow-600';
-        } else if (isInspected) {
-          containerClasses += ' ring-2 ring-slate-900';
-        }
+            let containerClasses =
+              'bg-white border-slate-300 text-slate-900 hover:border-indigo-500 hover:bg-indigo-50/40 active:scale-[0.97]';
+            let statusLabel = 'Disponible';
 
-        return (
-          <button
-            key={item.number}
-            type="button"
-            disabled={!isClickable}
-            onClick={() => isClickable && onNumberClick(item)}
-            aria-label={`Número ${item.number}: ${statusLabel}`}
-            aria-pressed={isSelected}
-            className={`relative flex flex-col items-center justify-center rounded-xl border-2 min-h-[54px] sm:min-h-[58px] px-1 py-1.5 transition select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${containerClasses}`}
-          >
-            <span className="text-base sm:text-lg font-extrabold tracking-tight tabular-nums leading-none">
-              {item.number}
-            </span>
+            if (item.status === 'pending') {
+              containerClasses =
+                'bg-amber-100 border-amber-400 text-amber-950 ' +
+                (allowClickTaken
+                  ? 'hover:bg-amber-200 active:scale-[0.97]'
+                  : 'cursor-not-allowed opacity-95');
+              statusLabel = 'Pendiente de pago';
+            } else if (item.status === 'paid') {
+              containerClasses =
+                'bg-emerald-100 border-emerald-500 text-emerald-950 ' +
+                (allowClickTaken
+                  ? 'hover:bg-emerald-200 active:scale-[0.97]'
+                  : 'cursor-not-allowed opacity-95');
+              statusLabel = 'Pagado';
+            } else if (isSelected) {
+              containerClasses =
+                'bg-indigo-600 border-indigo-700 text-white shadow-md ring-2 ring-indigo-300 active:scale-[0.97]';
+              statusLabel = 'Seleccionado';
+            }
 
-            <span className="mt-1 flex items-center gap-0.5 text-[10px] font-semibold leading-none">
-              {item.status === 'pending' && (
-                <>
-                  <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>Pend.</span>
-                </>
-              )}
-              {item.status === 'paid' && (
-                <>
-                  <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>Pago</span>
-                </>
-              )}
-              {item.status === 'available' && isSelected && (
-                <>
-                  <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>Elegido</span>
-                </>
-              )}
-              {item.status === 'available' && !isSelected && (
-                <span className="text-slate-400 font-medium">Libre</span>
-              )}
-            </span>
+            if (isWinner) {
+              containerClasses += ' ring-4 ring-yellow-400 border-yellow-600';
+            } else if (isInspected) {
+              containerClasses += ' ring-2 ring-slate-900';
+            }
 
-            {isWinner && (
-              <span
-                title="Número ganador"
-                className="absolute -top-2 -right-2 bg-yellow-400 text-yellow-950 rounded-full p-1 shadow border border-yellow-600"
+            return (
+              <button
+                key={item.number}
+                type="button"
+                disabled={!isClickable}
+                onClick={() => isClickable && onNumberClick(item)}
+                aria-label={`Número ${item.number}: ${statusLabel}`}
+                aria-pressed={isSelected}
+                className={`relative flex flex-col items-center justify-center rounded-xl border-2 min-h-[54px] sm:min-h-[58px] px-1 py-1.5 transition select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${containerClasses}`}
               >
-                <Trophy className="w-3 h-3" aria-hidden="true" />
-              </span>
-            )}
-          </button>
-        );
-      })}
+                <span className="text-base sm:text-lg font-extrabold tracking-tight tabular-nums leading-none">
+                  {item.number}
+                </span>
+
+                <span className="mt-1 flex items-center gap-0.5 text-[10px] font-semibold leading-none">
+                  {item.status === 'pending' && (
+                    <>
+                      <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>Pend.</span>
+                    </>
+                  )}
+                  {item.status === 'paid' && (
+                    <>
+                      <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>Pago</span>
+                    </>
+                  )}
+                  {item.status === 'available' && isSelected && (
+                    <>
+                      <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>Elegido</span>
+                    </>
+                  )}
+                  {item.status === 'available' && !isSelected && (
+                    <span className="text-slate-400 font-medium">Libre</span>
+                  )}
+                </span>
+
+                {isWinner && (
+                  <span
+                    title="Número ganador"
+                    className="absolute -top-2 -right-2 bg-yellow-400 text-yellow-950 rounded-full p-1 shadow border border-yellow-600"
+                  >
+                    <Trophy className="w-3 h-3" aria-hidden="true" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -11,8 +11,10 @@ import { adminRafflesRouter } from './routes/adminRaffles.js';
 import { adminUsersRouter } from './routes/adminUsers.js';
 import { publicRouter } from './routes/public.js';
 import { releaseExpiredNumbers } from './services/expiration.js';
+import { escapeHtml, formatCop, normalizeText } from './utils/validation.js';
 
 let initPromise: Promise<void> | null = null;
+let cachedIndexHtml: string | null = null;
 
 export function ensureDatabaseReady(): Promise<void> {
   if (!initPromise) {
@@ -32,6 +34,64 @@ export function ensureDatabaseReady(): Promise<void> {
 
 export function resetDatabaseInitForTesting(): void {
   initPromise = null;
+}
+
+async function loadIndexHtml(req: express.Request): Promise<string | null> {
+  if (cachedIndexHtml) return cachedIndexHtml;
+
+  const localPath = path.resolve(process.cwd(), 'dist-client', 'index.html');
+  if (fs.existsSync(localPath)) {
+    cachedIndexHtml = fs.readFileSync(localPath, 'utf8');
+    return cachedIndexHtml;
+  }
+
+  const host = req.headers.host;
+  if (host) {
+    try {
+      const proto = req.headers['x-forwarded-proto'] === 'http' ? 'http' : 'https';
+      const resp = await fetch(`${proto}://${host}/index.html`);
+      if (resp.ok) {
+        const html = await resp.text();
+        if (html.includes('<div id="root">')) {
+          cachedIndexHtml = html;
+          return cachedIndexHtml;
+        }
+      }
+    } catch {
+      // Fallback silencioso
+    }
+  }
+  return null;
+}
+
+function injectOpenGraphMeta(html: string, tags: {
+  title: string;
+  description: string;
+  url: string;
+  imageUrl?: string;
+}): string {
+  const safeTitle = escapeHtml(tags.title);
+  const safeDesc = escapeHtml(tags.description);
+  const safeUrl = escapeHtml(tags.url);
+  const metaLines = [
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="Rifas Colombia" />`,
+    `<meta property="og:title" content="${safeTitle}" />`,
+    `<meta property="og:description" content="${safeDesc}" />`,
+    `<meta property="og:url" content="${safeUrl}" />`,
+    `<meta name="twitter:card" content="${tags.imageUrl ? 'summary_large_image' : 'summary'}" />`,
+    `<meta name="twitter:title" content="${safeTitle}" />`,
+    `<meta name="twitter:description" content="${safeDesc}" />`,
+  ];
+  if (tags.imageUrl) {
+    const safeImg = escapeHtml(tags.imageUrl);
+    metaLines.push(`<meta property="og:image" content="${safeImg}" />`);
+    metaLines.push(`<meta name="twitter:image" content="${safeImg}" />`);
+  }
+
+  return html
+    .replace(/<title>.*?<\/title>/i, `<title>${safeTitle}</title>`)
+    .replace('</head>', `    ${metaLines.join('\n    ')}\n  </head>`);
 }
 
 export function createApp(options: { serveStatic?: boolean } = {}) {
@@ -74,6 +134,62 @@ export function createApp(options: { serveStatic?: boolean } = {}) {
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Ruta de API no encontrada.' });
+  });
+
+  // Inyecta Open Graph dinámico para enlaces compartidos por WhatsApp (/r/:slug)
+  app.get('/r/:slug', async (req, res, next) => {
+    try {
+      const slug = normalizeText(req.params.slug, 80).toLowerCase();
+      const html = await loadIndexHtml(req);
+      if (!html) {
+        next();
+        return;
+      }
+
+      if (slug) {
+        await ensureDatabaseReady();
+        const db = getDb();
+        const raffle = await db.queryOne<{
+          name: string;
+          prize_text: string;
+          prize_image: string;
+          ticket_price_cop: number;
+          lottery_name: string;
+          draw_date: string;
+        }>(
+          `SELECT name, prize_text, prize_image, ticket_price_cop, lottery_name, draw_date
+           FROM raffles
+           WHERE slug = ? AND status != 'draft'`,
+          [slug]
+        );
+
+        if (raffle) {
+          const proto = req.headers['x-forwarded-proto'] === 'http' ? 'http' : req.protocol || 'https';
+          const host = req.headers.host || '';
+          const origin = host ? `${proto}://${host}` : '';
+          const pageUrl = `${origin}/r/${slug}`;
+          const imageUrl = raffle.prize_image && origin
+            ? `${origin}/api/public/raffles/${slug}/og-image`
+            : undefined;
+          const desc = `Premio: ${raffle.prize_text} · Puesto: ${formatCop(Number(raffle.ticket_price_cop))} · ${raffle.lottery_name} (${raffle.draw_date})`;
+
+          const enriched = injectOpenGraphMeta(html, {
+            title: `${raffle.name} — Rifas Colombia`,
+            description: desc,
+            url: pageUrl,
+            imageUrl,
+          });
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.send(enriched);
+          return;
+        }
+      }
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
+    } catch (err) {
+      next(err);
+    }
   });
 
   if (options.serveStatic !== false) {

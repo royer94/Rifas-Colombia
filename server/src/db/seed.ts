@@ -23,8 +23,8 @@ export async function seedInitialAdmin(
   const now = new Date().toISOString();
 
   await db.execute(
-    `INSERT INTO admins (username, password_hash, display_name, must_change_password, created_at)
-     VALUES (?, ?, ?, 1, ?)`,
+    `INSERT INTO admins (username, password_hash, display_name, must_change_password, plan, max_raffles, created_at)
+     VALUES (?, ?, ?, 1, 'pro', 999, ?)`,
     [username, passwordHash, 'Administrador Principal', now]
   );
 

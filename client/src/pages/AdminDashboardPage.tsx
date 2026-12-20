@@ -149,6 +149,19 @@ export function AdminDashboardPage({
               </h1>
               <p className="text-xs text-slate-500">
                 Sesión: <strong>{admin.displayName}</strong> (@{admin.username})
+                {admin.username !== 'admin' && (
+                  <span
+                    className={`ml-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      admin.plan === 'pro'
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {admin.plan === 'pro'
+                      ? 'Plan Pro · Ilimitado'
+                      : `Plan Gratis · ${raffles.length}/${admin.maxRaffles ?? 1} rifa(s)`}
+                  </span>
+                )}
               </p>
             </div>
           </div>

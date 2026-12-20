@@ -39,6 +39,21 @@ export function formatCop(amount: number): string {
   return '$' + rounded.toLocaleString('es-CO');
 }
 
+export function calculateTotalCop(
+  count: number,
+  ticketPriceCop: number,
+  comboCount?: number | null,
+  comboPriceCop?: number | null
+): number {
+  if (count <= 0) return 0;
+  if (comboCount && comboCount >= 2 && comboPriceCop && comboPriceCop > 0) {
+    const combos = Math.floor(count / comboCount);
+    const remainder = count % comboCount;
+    return combos * comboPriceCop + remainder * ticketPriceCop;
+  }
+  return count * ticketPriceCop;
+}
+
 export function formatDateCo(ymd: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd;
   const [y, m, d] = ymd.split('-').map(Number);

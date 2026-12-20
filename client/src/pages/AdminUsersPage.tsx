@@ -8,9 +8,17 @@ interface UserRow {
   id: number;
   username: string;
   displayName: string;
+  plan: 'free' | 'pro';
+  maxRaffles: number;
   createdAt: string;
   raffleCount: number;
   contactPhone: string;
+}
+
+interface GlobalStats {
+  totalUsers: number;
+  totalRaffles: number;
+  totalSoldNumbers: number;
 }
 
 interface RequestRow {
@@ -30,6 +38,7 @@ interface ResetResult {
 }
 
 export function AdminUsersPage() {
+  const [stats, setStats] = useState<GlobalStats | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +49,12 @@ export function AdminUsersPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await apiFetch<{ users: UserRow[]; requests: RequestRow[] }>('/api/admin/users');
+      const res = await apiFetch<{
+        stats?: GlobalStats;
+        users: UserRow[];
+        requests: RequestRow[];
+      }>('/api/admin/users');
+      setStats(res.stats ?? null);
       setUsers(res.users);
       setRequests(res.requests);
       setError('');
@@ -91,6 +105,21 @@ export function AdminUsersPage() {
     await load();
   };
 
+  const handlePlanChange = async (userId: number, plan: 'free' | 'pro', maxRaffles: number) => {
+    setBusy(true);
+    try {
+      await apiFetch(`/api/admin/users/${userId}/plan`, {
+        method: 'POST',
+        body: JSON.stringify({ plan, maxRaffles }),
+      });
+      await load();
+    } catch (err) {
+      alert(err instanceof ApiError ? err.message : 'No se pudo actualizar el plan.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const whatsappUrl = result
     ? buildWhatsAppDirectUrl(
         result.phone,
@@ -136,6 +165,27 @@ export function AdminUsersPage() {
 
         {!loading && (
           <>
+            {stats && (
+              <section className="grid grid-cols-3 gap-3">
+                <div className="rounded-2xl bg-white border border-slate-200 p-4">
+                  <p className="text-xs font-bold text-slate-500 uppercase">Organizadores</p>
+                  <p className="mt-1 text-2xl font-extrabold text-slate-900">{stats.totalUsers}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-4">
+                  <p className="text-xs font-bold text-slate-500 uppercase">Rifas creadas</p>
+                  <p className="mt-1 text-2xl font-extrabold text-indigo-700">
+                    {stats.totalRaffles}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-4">
+                  <p className="text-xs font-bold text-slate-500 uppercase">Boletas pagadas</p>
+                  <p className="mt-1 text-2xl font-extrabold text-emerald-700">
+                    {stats.totalSoldNumbers}
+                  </p>
+                </div>
+              </section>
+            )}
+
             <section className="space-y-3">
               <h2 className="text-lg font-extrabold text-slate-900">
                 Solicitudes pendientes ({requests.length})
@@ -217,8 +267,21 @@ export function AdminUsersPage() {
                     className="rounded-2xl bg-white border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2"
                   >
                     <div className="text-sm text-slate-700">
-                      <p>
+                      <p className="flex flex-wrap items-center gap-2">
                         <strong className="text-slate-900">@{u.username}</strong> · {u.displayName}
+                        {u.username !== 'admin' && (
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                              u.plan === 'pro'
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {u.plan === 'pro'
+                              ? 'Pro (ilimitado)'
+                              : `Gratis (máx. ${u.maxRaffles})`}
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-slate-500">
                         {u.raffleCount} rifa(s)
@@ -226,15 +289,52 @@ export function AdminUsersPage() {
                         {formatDateTimeCo(u.createdAt)}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleReset(u.id, u.contactPhone)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 px-3 py-1.5 text-xs font-bold text-slate-700"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>Restablecer contraseña</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {u.username !== 'admin' && (
+                        <>
+                          {u.plan === 'pro' ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handlePlanChange(u.id, 'free', 1)}
+                              className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700"
+                            >
+                              Pasar a Gratis
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handlePlanChange(u.id, 'pro', 999)}
+                                className="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1.5 text-xs font-bold text-white"
+                              >
+                                Activar Pro
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handlePlanChange(u.id, 'free', (u.maxRaffles ?? 1) + 1)
+                                }
+                                className="rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-xs font-bold text-indigo-800"
+                              >
+                                +1 cupo
+                              </button>
+                            </>
+                          )}
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleReset(u.id, u.contactPhone)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 px-3 py-1.5 text-xs font-bold text-slate-700"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Restablecer contraseña</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

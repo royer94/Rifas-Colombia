@@ -21,6 +21,9 @@ export interface AdminRaffleFormInitial {
   organizerPhone?: string;
   lotteryName: string;
   ticketPriceCop: number;
+  boardSize?: number;
+  comboCount?: number | null;
+  comboPriceCop?: number | null;
   paymentInstructions: string;
   releaseHours: number;
   status: 'draft' | 'active' | 'closed';
@@ -81,6 +84,13 @@ export function RaffleFormModal({
   const [customPrice, setCustomPrice] = useState(
     initialIsKnownPrice ? '' : String(initial?.ticketPriceCop ?? '')
   );
+  const [boardSize, setBoardSize] = useState(String(initial?.boardSize ?? 100));
+  const [comboCount, setComboCount] = useState(
+    initial?.comboCount ? String(initial.comboCount) : ''
+  );
+  const [comboPriceCop, setComboPriceCop] = useState(
+    initial?.comboPriceCop ? String(initial.comboPriceCop) : ''
+  );
 
   const [paymentInstructions, setPaymentInstructions] = useState(
     initial?.paymentInstructions ?? ''
@@ -107,6 +117,9 @@ export function RaffleFormModal({
       lotteryChoice === OTHER_LOTTERY_VALUE ? customLottery.trim() : lotteryChoice;
     const finalPrice =
       priceChoice === OTHER_PRICE_VALUE ? Number(customPrice) : Number(priceChoice);
+    const parsedBoardSize = Number(boardSize);
+    const parsedComboCount = comboCount.trim() ? Number(comboCount.trim()) : null;
+    const parsedComboPrice = comboPriceCop.trim() ? Number(comboPriceCop.trim()) : null;
     const days = Number(releaseDays);
     const hours = days * 24;
     const cleanOrganizerPhone = normalizeColombianPhone(organizerPhone);
@@ -126,6 +139,20 @@ export function RaffleFormModal({
     if (!Number.isInteger(finalPrice) || finalPrice < 1000) {
       setError('El valor del puesto debe ser un número entero desde $1.000 COP.');
       return;
+    }
+    if ((parsedComboCount !== null && parsedComboPrice === null) || (parsedComboCount === null && parsedComboPrice !== null)) {
+      setError('Para crear un combo promocional debes ingresar tanto la cantidad de números como el precio del combo.');
+      return;
+    }
+    if (parsedComboCount !== null && parsedComboPrice !== null) {
+      if (!Number.isInteger(parsedComboCount) || parsedComboCount < 2 || parsedComboCount > 50) {
+        setError('La cantidad del combo debe estar entre 2 y 50 números.');
+        return;
+      }
+      if (!Number.isInteger(parsedComboPrice) || parsedComboPrice < 1000 || parsedComboPrice >= parsedComboCount * finalPrice) {
+        setError('El precio del combo debe ser mínimo $1.000 COP y menor que el valor normal sin descuento.');
+        return;
+      }
     }
     if (!Number.isInteger(days) || days < 1 || days > 15) {
       setError('Los días para liberar números sin pago deben estar entre 1 y 15.');
@@ -157,6 +184,9 @@ export function RaffleFormModal({
         organizerPhone: cleanOrganizerPhone,
         lotteryName: finalLottery,
         ticketPriceCop: finalPrice,
+        boardSize: parsedBoardSize,
+        comboCount: parsedComboCount,
+        comboPriceCop: parsedComboPrice,
         paymentInstructions: paymentInstructions.trim(),
         releaseHours: hours,
         status,
@@ -406,6 +436,50 @@ export function RaffleFormModal({
                   className="mt-2 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-bold text-slate-800 mb-1">
+                Tamaño del tablero
+              </label>
+              <select
+                value={boardSize}
+                onChange={(e) => setBoardSize(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="50">50 números (00 al 49)</option>
+                <option value="100">100 números (00 al 99)</option>
+                <option value="1000">1.000 números (000 al 999)</option>
+              </select>
+            </div>
+
+            <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-3 space-y-2">
+              <p className="text-xs font-bold text-amber-950 uppercase">
+                Promoción / Combo <span className="font-normal text-amber-800">(opcional)</span>
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={2}
+                  max={50}
+                  value={comboCount}
+                  onChange={(e) => setComboCount(e.target.value)}
+                  placeholder="Cant. (ej: 3)"
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
+                />
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  value={comboPriceCop}
+                  onChange={(e) => setComboPriceCop(e.target.value)}
+                  placeholder="Precio (ej: 25000)"
+                  className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm"
+                />
+              </div>
+              <p className="text-[11px] text-amber-900">
+                Ej: lleva <strong>3</strong> números por <strong>$25.000</strong>.
+              </p>
             </div>
 
             <div>

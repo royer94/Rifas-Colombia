@@ -1,7 +1,13 @@
 import { Router } from 'express';
 import { getDb } from '../db/connection.js';
 import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../services/expiration.js';
-import { isValidTwoDigitNumber, normalizePhone, normalizeText } from '../utils/validation.js';
+import {
+  calculateTotalCop,
+  formatBoardNumber,
+  isValidTicketNumberForBoard,
+  normalizePhone,
+  normalizeText,
+} from '../utils/validation.js';
 
 export const publicRouter = Router();
 
@@ -19,6 +25,9 @@ interface PublicRaffleRow {
   admin_display_name: string;
   lottery_name: string;
   ticket_price_cop: number;
+  board_size: number;
+  combo_count: number | null;
+  combo_price_cop: number | null;
   payment_instructions: string;
   release_hours: number;
   status: 'draft' | 'active' | 'closed';
@@ -62,6 +71,9 @@ publicRouter.get('/raffles', async (_req, res, next) => {
       admin_display_name: string;
       lottery_name: string;
       ticket_price_cop: number;
+      board_size: number;
+      combo_count: number | null;
+      combo_price_cop: number | null;
       status: 'active' | 'closed';
       winning_number: string | null;
       pending_count: number | string;
@@ -69,7 +81,8 @@ publicRouter.get('/raffles', async (_req, res, next) => {
     }>(
       `SELECT r.id, r.slug, r.name, r.description, r.draw_date, r.prize_text, r.prize_image,
               r.organizer_name, r.organizer_phone, MAX(a.display_name) AS admin_display_name,
-              r.lottery_name, r.ticket_price_cop, r.status, r.winning_number,
+              r.lottery_name, r.ticket_price_cop, r.board_size, r.combo_count, r.combo_price_cop,
+              r.status, r.winning_number,
               SUM(CASE WHEN rn.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
               SUM(CASE WHEN rn.status = 'paid' THEN 1 ELSE 0 END) AS paid_count
        FROM raffles r
@@ -84,6 +97,7 @@ publicRouter.get('/raffles', async (_req, res, next) => {
       raffles: rows.map((r) => {
         const pending = Number(r.pending_count ?? 0);
         const paid = Number(r.paid_count ?? 0);
+        const boardSize = Number(r.board_size ?? 100);
         return {
           id: Number(r.id),
           slug: r.slug,
@@ -96,16 +110,49 @@ publicRouter.get('/raffles', async (_req, res, next) => {
           organizerPhone: r.organizer_phone ?? '',
           lotteryName: r.lottery_name,
           ticketPriceCop: Number(r.ticket_price_cop),
+          boardSize,
+          comboCount: r.combo_count !== null ? Number(r.combo_count) : null,
+          comboPriceCop: r.combo_price_cop !== null ? Number(r.combo_price_cop) : null,
           status: r.status,
           winningNumber: r.winning_number,
           counts: {
-            available: 100 - pending - paid,
+            available: Math.max(0, boardSize - pending - paid),
             pending,
             paid,
           },
         };
       }),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+publicRouter.get('/raffles/:slug/og-image', async (req, res, next) => {
+  try {
+    const slug = normalizeText(req.params.slug, 80).toLowerCase();
+    if (!slug) {
+      res.status(404).end();
+      return;
+    }
+
+    const db = getDb();
+    const row = await db.queryOne<{ prize_image: string }>(
+      "SELECT prize_image FROM raffles WHERE slug = ? AND status != 'draft'",
+      [slug]
+    );
+    const dataUrl = row?.prize_image ?? '';
+    const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      res.status(404).end();
+      return;
+    }
+
+    const mime = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+    const buf = Buffer.from(match[2], 'base64');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(buf);
   } catch (err) {
     next(err);
   }
@@ -123,7 +170,8 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
     const raffle = await db.queryOne<PublicRaffleRow>(
       `SELECT r.id, r.admin_id, r.slug, r.name, r.description, r.draw_date, r.prize_text, r.prize_image,
               r.organizer_name, r.organizer_phone, a.display_name AS admin_display_name,
-              r.lottery_name, r.ticket_price_cop, r.payment_instructions, r.release_hours, r.status, r.winning_number
+              r.lottery_name, r.ticket_price_cop, r.board_size, r.combo_count, r.combo_price_cop,
+              r.payment_instructions, r.release_hours, r.status, r.winning_number
        FROM raffles r
        JOIN admins a ON a.id = r.admin_id
        WHERE r.slug = ? AND r.status != 'draft'`,
@@ -136,6 +184,7 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
     }
 
     const raffleId = Number(raffle.id);
+    const boardSize = Number(raffle.board_size ?? 100);
     await releaseExpiredNumbers(db, raffleId);
 
     const takenRows = await db.query<{ number: string; status: 'pending' | 'paid' }>(
@@ -153,8 +202,8 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
       else paidCount += 1;
     }
 
-    const numbers = Array.from({ length: 100 }, (_, i) => {
-      const num = String(i).padStart(2, '0');
+    const numbers = Array.from({ length: boardSize }, (_, i) => {
+      const num = formatBoardNumber(i, boardSize);
       return {
         number: num,
         status: statusByNumber.get(num) ?? 'available',
@@ -197,6 +246,9 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
         organizerPhone: raffle.organizer_phone ?? '',
         lotteryName: raffle.lottery_name,
         ticketPriceCop: Number(raffle.ticket_price_cop),
+        boardSize,
+        comboCount: raffle.combo_count !== null ? Number(raffle.combo_count) : null,
+        comboPriceCop: raffle.combo_price_cop !== null ? Number(raffle.combo_price_cop) : null,
         paymentInstructions: raffle.payment_instructions,
         releaseHours: Number(raffle.release_hours),
         status: raffle.status,
@@ -206,11 +258,91 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
       },
       numbers,
       counts: {
-        available: 100 - pendingCount - paidCount,
+        available: Math.max(0, boardSize - pendingCount - paidCount),
         pending: pendingCount,
         paid: paidCount,
       },
       serverTime: new Date().toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
+  try {
+    const slug = normalizeText(req.params.slug, 80).toLowerCase();
+    const phone = normalizePhone(req.body?.phone);
+
+    if (!slug) {
+      res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (!phone) {
+      res.status(400).json({
+        error: 'Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).',
+      });
+      return;
+    }
+
+    const db = getDb();
+    const raffle = await db.queryOne<{
+      id: number;
+      ticket_price_cop: number;
+      combo_count: number | null;
+      combo_price_cop: number | null;
+      status: string;
+    }>(
+      `SELECT id, ticket_price_cop, combo_count, combo_price_cop, status
+       FROM raffles
+       WHERE slug = ? AND status != 'draft'`,
+      [slug]
+    );
+
+    if (!raffle) {
+      res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+
+    const raffleId = Number(raffle.id);
+    await releaseExpiredNumbers(db, raffleId);
+
+    const rows = await db.query<{
+      number: string;
+      status: 'pending' | 'paid';
+      reserved_at: string;
+      expires_at: string | null;
+      paid_at: string | null;
+      full_name: string;
+    }>(
+      `SELECT rn.number, rn.status, rn.reserved_at, rn.expires_at, rn.paid_at, b.full_name
+       FROM raffle_numbers rn
+       JOIN buyers b ON b.id = rn.buyer_id
+       WHERE rn.raffle_id = ? AND b.phone = ?
+       ORDER BY rn.number ASC`,
+      [raffleId, phone]
+    );
+
+    if (rows.length === 0) {
+      res.json({ found: false, tickets: [], buyerName: '', totalCop: 0 });
+      return;
+    }
+
+    const ticketPriceCop = Number(raffle.ticket_price_cop);
+    const comboCount = raffle.combo_count !== null ? Number(raffle.combo_count) : null;
+    const comboPriceCop = raffle.combo_price_cop !== null ? Number(raffle.combo_price_cop) : null;
+
+    res.json({
+      found: true,
+      buyerName: rows[0].full_name,
+      tickets: rows.map((r) => ({
+        number: r.number,
+        status: r.status,
+        reservedAt: r.reserved_at,
+        expiresAt: r.expires_at,
+        paidAt: r.paid_at,
+      })),
+      totalCop: calculateTotalCop(rows.length, ticketPriceCop, comboCount, comboPriceCop),
     });
   } catch (err) {
     next(err);
@@ -226,15 +358,6 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
 
   if (!slug) {
     res.status(404).json({ error: 'Rifa no encontrada.' });
-    return;
-  }
-
-  const uniqueNumbers: string[] = Array.from(
-    new Set(rawNumbers.filter(isValidTwoDigitNumber))
-  ).sort();
-
-  if (uniqueNumbers.length === 0 || uniqueNumbers.length !== rawNumbers.length) {
-    res.status(400).json({ error: 'Selecciona al menos un número válido entre 00 y 99.' });
     return;
   }
 
@@ -267,12 +390,16 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
         organizer_phone: string;
         lottery_name: string;
         ticket_price_cop: number;
+        board_size: number;
+        combo_count: number | null;
+        combo_price_cop: number | null;
         payment_instructions: string;
         release_hours: number;
         status: 'draft' | 'active' | 'closed';
       }>(
         `SELECT id, admin_id, slug, name, draw_date, prize_text, organizer_name, organizer_phone,
-                lottery_name, ticket_price_cop, payment_instructions, release_hours, status
+                lottery_name, ticket_price_cop, board_size, combo_count, combo_price_cop,
+                payment_instructions, release_hours, status
          FROM raffles
          WHERE slug = ?${lockSuffix}`,
         [slug]
@@ -286,9 +413,22 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
         throw new BadRequestError('Esta rifa ya está cerrada y no acepta más apartados.');
       }
 
+      const boardSize = Number(raffle.board_size ?? 100);
+      const uniqueNumbers: string[] = Array.from(
+        new Set(
+          rawNumbers.filter((n): n is string => isValidTicketNumberForBoard(n, boardSize))
+        )
+      ).sort();
+
+      if (uniqueNumbers.length === 0 || uniqueNumbers.length !== rawNumbers.length) {
+        throw new BadRequestError('Selecciona al menos un número válido para este tablero.');
+      }
+
       const raffleId = Number(raffle.id);
       const releaseHours = Number(raffle.release_hours);
       const ticketPriceCop = Number(raffle.ticket_price_cop);
+      const comboCount = raffle.combo_count !== null ? Number(raffle.combo_count) : null;
+      const comboPriceCop = raffle.combo_price_cop !== null ? Number(raffle.combo_price_cop) : null;
       const now = new Date();
       const nowIso = now.toISOString();
 
@@ -335,6 +475,13 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
         resolvedOrganizerName = adminRow?.display_name?.trim() || '';
       }
 
+      const totalCop = calculateTotalCop(
+        uniqueNumbers.length,
+        ticketPriceCop,
+        comboCount,
+        comboPriceCop
+      );
+
       return {
         reservation: {
           raffleName: raffle.name,
@@ -346,7 +493,7 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
           lotteryName: raffle.lottery_name,
           numbers: uniqueNumbers,
           ticketPriceCop,
-          totalCop: uniqueNumbers.length * ticketPriceCop,
+          totalCop,
           releaseHours,
           expiresAt: expiresAtIso,
           paymentInstructions: raffle.payment_instructions,

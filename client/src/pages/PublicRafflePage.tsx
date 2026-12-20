@@ -7,10 +7,13 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   Gift,
   MessageCircle,
   RefreshCw,
+  Search,
   Share2,
+  Sparkles,
   Ticket,
   Trophy,
   UserCheck,
@@ -23,12 +26,14 @@ import {
   buildPaymentProofWhatsAppMessage,
   buildWhatsAppDirectUrl,
   buildWhatsAppShareUrl,
+  calculateTotalCop,
   formatCop,
   formatDateCo,
   formatDateTimeCo,
   getDrawCountdown,
   normalizeColombianPhone,
 } from '../utils/format';
+import { downloadDigitalTicketPng } from '../utils/ticketImage';
 
 interface PublicRaffleResponse {
   raffle: {
@@ -43,6 +48,9 @@ interface PublicRaffleResponse {
     organizerPhone?: string;
     lotteryName: string;
     ticketPriceCop: number;
+    boardSize?: number;
+    comboCount?: number | null;
+    comboPriceCop?: number | null;
     paymentInstructions: string;
     releaseHours: number;
     status: 'active' | 'closed';
@@ -94,6 +102,17 @@ export function PublicRafflePage() {
   const [confirmation, setConfirmation] = useState<ReservationConfirmation | null>(null);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [boardNotice, setBoardNotice] = useState('');
+
+  const [showLookupModal, setShowLookupModal] = useState(false);
+  const [lookupPhone, setLookupPhone] = useState('');
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupResult, setLookupResult] = useState<{
+    found: boolean;
+    buyerName: string;
+    totalCop: number;
+    tickets: Array<{ number: string; status: 'pending' | 'paid' }>;
+  } | null>(null);
 
   const selectedRef = useRef<string[]>([]);
   selectedRef.current = selected;
@@ -166,8 +185,41 @@ export function PublicRafflePage() {
 
   const totalCop = useMemo(() => {
     if (!data) return 0;
-    return selected.length * data.raffle.ticketPriceCop;
+    return calculateTotalCop(
+      selected.length,
+      data.raffle.ticketPriceCop,
+      data.raffle.comboCount,
+      data.raffle.comboPriceCop
+    );
   }, [data, selected.length]);
+
+  const handleLookupTickets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!slug) return;
+    const cleanPhone = normalizeColombianPhone(lookupPhone);
+    if (!cleanPhone) {
+      setLookupError('Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).');
+      return;
+    }
+    setLookupError('');
+    setLookupBusy(true);
+    try {
+      const res = await apiFetch<{
+        found: boolean;
+        buyerName: string;
+        totalCop: number;
+        tickets: Array<{ number: string; status: 'pending' | 'paid' }>;
+      }>(`/api/public/raffles/${slug}/my-tickets`, {
+        method: 'POST',
+        body: JSON.stringify({ phone: cleanPhone }),
+      });
+      setLookupResult(res);
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : 'No pudimos consultar tus números.');
+    } finally {
+      setLookupBusy(false);
+    }
+  };
 
   const handleSubmitReservation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -281,6 +333,8 @@ export function PublicRafflePage() {
 
   const { raffle, numbers, counts } = data;
   const isClosed = raffle.status === 'closed';
+  const boardSize = raffle.boardSize ?? 100;
+  const boardRangeLabel = boardSize === 1000 ? '000 al 999' : boardSize === 50 ? '00 al 49' : '00 al 99';
   const countdown = getDrawCountdown(raffle.drawDate, raffle.status);
 
   const proofWhatsAppMessage = confirmation
@@ -410,9 +464,22 @@ export function PublicRafflePage() {
           </div>
 
           <p className="mt-4 text-xs sm:text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
-            Gana quien tenga el número igual a las <strong>dos últimas cifras</strong> del premio mayor de{' '}
-            <strong>{raffle.lotteryName}</strong> en la fecha del sorteo.
+            Gana quien tenga el número igual a las{' '}
+            <strong>{boardSize === 1000 ? 'tres últimas cifras' : 'dos últimas cifras'}</strong>{' '}
+            del premio mayor de <strong>{raffle.lotteryName}</strong> en la fecha del sorteo.
           </p>
+
+          {raffle.comboCount && raffle.comboPriceCop && (
+            <div className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-amber-950">
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Promoción activa: lleva <strong>{raffle.comboCount} números</strong> por{' '}
+                  <strong>{formatCop(raffle.comboPriceCop)}</strong> (se aplica automático al elegir)
+                </span>
+              </span>
+            </div>
+          )}
 
           {(raffle.organizerName || raffle.organizerPhone) && (
             <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -580,6 +647,28 @@ export function PublicRafflePage() {
                 <MessageCircle className="w-5 h-5" />
                 <span>Enviar comprobante de pago por WhatsApp</span>
               </a>
+
+              <button
+                type="button"
+                onClick={() =>
+                  downloadDigitalTicketPng({
+                    raffleName: confirmation.raffleName,
+                    raffleSlug: confirmation.raffleSlug,
+                    buyerName: confirmation.buyerName,
+                    numbers: confirmation.numbers,
+                    totalCop: confirmation.totalCop,
+                    status: 'pending',
+                    prizeText: confirmation.prizeText,
+                    lotteryName: confirmation.lotteryName,
+                    drawDate: confirmation.drawDate,
+                    organizerName: confirmation.organizerName || raffle.organizerName,
+                  })
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-indigo-600 bg-white hover:bg-indigo-50 text-indigo-700 font-extrabold px-4 py-3.5 text-sm transition"
+              >
+                <Download className="w-4 h-4" />
+                <span>Descargar boleta (PNG)</span>
+              </button>
             </div>
 
             <p className="text-xs sm:text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
@@ -616,13 +705,28 @@ export function PublicRafflePage() {
           paid={counts.paid}
         />
 
-        {/* Tablero 00 - 99 */}
+        {/* Tablero */}
         <section className="rounded-3xl bg-white border border-slate-200 p-3.5 sm:p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
-              {isClosed ? 'Tablero final (00 al 99)' : 'Elige tus números (00 al 99)'}
+              {isClosed
+                ? `Tablero final (${boardRangeLabel})`
+                : `Elige tus números (${boardRangeLabel})`}
             </h2>
-            <span className="text-xs text-slate-400">Se actualiza automáticamente</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLookupError('');
+                  setLookupResult(null);
+                  setShowLookupModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold px-3 py-1.5 text-xs transition"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Consultar mis números</span>
+              </button>
+            </div>
           </div>
 
           <NumberGrid
@@ -780,6 +884,122 @@ export function PublicRafflePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal consultar mis números + boleta digital */}
+      {showLookupModal && (
+        <div className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900">Consultar mis números</h2>
+                <p className="text-xs text-slate-500">
+                  Ingresa tu celular para ver tus números y descargar tu boleta.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLookupModal(false)}
+                aria-label="Cerrar consulta"
+                className="p-2 rounded-xl text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleLookupTickets} className="space-y-3">
+              {lookupError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-800">
+                  {lookupError}
+                </div>
+              )}
+              <div>
+                <label className="block text-sm font-bold text-slate-800 mb-1">
+                  Celular o WhatsApp (10 dígitos)
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  value={lookupPhone}
+                  onChange={(e) => setLookupPhone(e.target.value)}
+                  placeholder="Ej: 3001234567"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={lookupBusy}
+                className="w-full rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-extrabold py-3 text-sm shadow"
+              >
+                {lookupBusy ? 'Buscando...' : 'Buscar mis números'}
+              </button>
+            </form>
+
+            {lookupResult && !lookupResult.found && (
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 text-center text-sm text-slate-600">
+                No encontramos números apartados o pagados con ese celular en esta rifa.
+              </div>
+            )}
+
+            {lookupResult && lookupResult.found && (
+              <div className="rounded-2xl bg-indigo-50/70 border border-indigo-200 p-4 space-y-3">
+                <div>
+                  <p className="text-xs font-bold text-indigo-800 uppercase">Titular</p>
+                  <p className="font-extrabold text-slate-900">{lookupResult.buyerName}</p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {lookupResult.tickets.map((t) => (
+                    <span
+                      key={t.number}
+                      className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm font-extrabold border ${
+                        t.status === 'paid'
+                          ? 'bg-emerald-100 border-emerald-400 text-emerald-900'
+                          : 'bg-amber-100 border-amber-400 text-amber-950'
+                      }`}
+                    >
+                      <span>{t.number}</span>
+                      <span className="text-[10px] font-bold uppercase">
+                        ({t.status === 'paid' ? 'Pagado' : 'Pend.'})
+                      </span>
+                    </span>
+                  ))}
+                </div>
+
+                <p className="text-sm font-bold text-slate-800">
+                  Total: <span className="text-indigo-700">{formatCop(lookupResult.totalCop)}</span>
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const hasPaid = lookupResult.tickets.some((t) => t.status === 'paid');
+                    const hasPending = lookupResult.tickets.some((t) => t.status === 'pending');
+                    const ticketStatus =
+                      hasPaid && hasPending ? 'mixed' : hasPaid ? 'paid' : 'pending';
+                    downloadDigitalTicketPng({
+                      raffleName: raffle.name,
+                      raffleSlug: raffle.slug,
+                      buyerName: lookupResult.buyerName,
+                      numbers: lookupResult.tickets.map((t) => t.number),
+                      totalCop: lookupResult.totalCop,
+                      status: ticketStatus,
+                      prizeText: raffle.prizeText,
+                      lotteryName: raffle.lotteryName,
+                      drawDate: raffle.drawDate,
+                      organizerName: raffle.organizerName,
+                    });
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-3 text-sm shadow"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Descargar boleta (PNG)</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

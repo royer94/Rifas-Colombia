@@ -24,6 +24,7 @@ import {
   buildPaymentConfirmedWhatsAppMessage,
   buildPaymentReminderWhatsAppMessage,
   buildWhatsAppDirectUrl,
+  calculateTotalCop,
   formatCop,
   formatDateCo,
   formatDateTimeCo,
@@ -353,8 +354,14 @@ export function AdminRaffleManagePage() {
   const handleSaveWinner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!data) return;
-    if (!/^[0-9]{2}$/.test(winnerInput)) {
-      setWinnerError('Escribe exactamente dos cifras (entre 00 y 99).');
+    const is1000 = (data.raffle.boardSize ?? 100) === 1000;
+    const valid = is1000 ? /^[0-9]{3}$/.test(winnerInput) : /^[0-9]{2}$/.test(winnerInput);
+    if (!valid) {
+      setWinnerError(
+        is1000
+          ? 'Escribe exactamente tres cifras (entre 000 y 999).'
+          : 'Escribe exactamente dos cifras (entre 00 y 99).'
+      );
       return;
     }
     setActionBusy(true);
@@ -572,7 +579,14 @@ export function AdminRaffleManagePage() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>Tablero 00–99</span>
+              <span>
+                Tablero{' '}
+                {(raffle.boardSize ?? 100) === 1000
+                  ? '000–999'
+                  : raffle.boardSize === 50
+                  ? '00–49'
+                  : '00–99'}
+              </span>
             </button>
             <button
               type="button"
@@ -1186,7 +1200,12 @@ export function AdminRaffleManagePage() {
                 {actionBusy
                   ? 'Asignando...'
                   : `Asignar ${manualNumbers.length} número(s) (${formatCop(
-                      manualNumbers.length * raffle.ticketPriceCop
+                      calculateTotalCop(
+                        manualNumbers.length,
+                        raffle.ticketPriceCop,
+                        raffle.comboCount,
+                        raffle.comboPriceCop
+                      )
                     )})`}
               </button>
             </form>
@@ -1215,9 +1234,12 @@ export function AdminRaffleManagePage() {
             </div>
 
             <p className="text-sm text-slate-600">
-              Ingresa las <strong>dos últimas cifras</strong> del premio mayor de{' '}
-              <strong>{raffle.lotteryName}</strong>. Al guardar, la rifa pasará a estado{' '}
-              <strong>Cerrada</strong> y el tablero público mostrará el ganador.
+              Ingresa las{' '}
+              <strong>
+                {(raffle.boardSize ?? 100) === 1000 ? 'tres últimas cifras' : 'dos últimas cifras'}
+              </strong>{' '}
+              del premio mayor de <strong>{raffle.lotteryName}</strong>. Al guardar, la rifa pasará a
+              estado <strong>Cerrada</strong> y el tablero público mostrará el ganador.
             </p>
 
             {winnerError && (
@@ -1230,11 +1252,17 @@ export function AdminRaffleManagePage() {
               <input
                 type="text"
                 inputMode="numeric"
-                maxLength={2}
+                maxLength={(raffle.boardSize ?? 100) === 1000 ? 3 : 2}
                 required
                 value={winnerInput}
-                onChange={(e) => setWinnerInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                placeholder="Ej: 47"
+                onChange={(e) =>
+                  setWinnerInput(
+                    e.target.value
+                      .replace(/\D/g, '')
+                      .slice(0, (raffle.boardSize ?? 100) === 1000 ? 3 : 2)
+                  )
+                }
+                placeholder={(raffle.boardSize ?? 100) === 1000 ? 'Ej: 347' : 'Ej: 47'}
                 className="w-full text-center text-3xl font-extrabold tracking-widest rounded-2xl border-2 border-amber-300 py-3 focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
               <button

@@ -12,6 +12,8 @@ export interface AdminUser {
   username: string;
   displayName: string;
   mustChangePassword: boolean;
+  plan: 'free' | 'pro';
+  maxRaffles: number;
 }
 
 declare global {
@@ -102,8 +104,10 @@ export async function requireAdmin(
       username: string;
       display_name: string;
       must_change_password: number;
+      plan: string;
+      max_raffles: number;
     }>(
-      `SELECT a.id, a.username, a.display_name, a.must_change_password
+      `SELECT a.id, a.username, a.display_name, a.must_change_password, a.plan, a.max_raffles
        FROM sessions s
        JOIN admins a ON a.id = s.admin_id
        WHERE s.id = ? AND s.expires_at > ?`,
@@ -121,6 +125,8 @@ export async function requireAdmin(
       username: row.username,
       displayName: row.display_name,
       mustChangePassword: Number(row.must_change_password) === 1,
+      plan: row.plan === 'pro' ? 'pro' : 'free',
+      maxRaffles: Number(row.max_raffles ?? 1),
     };
     next();
   } catch (err) {

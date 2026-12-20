@@ -9,6 +9,8 @@ export interface AdminProfile {
   username: string;
   displayName: string;
   mustChangePassword: boolean;
+  plan?: 'free' | 'pro';
+  maxRaffles?: number;
 }
 
 interface AdminLoginPageProps {

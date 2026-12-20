@@ -378,5 +378,111 @@ describe('Flujo completo de Rifas Colombia', () => {
     });
     assert.equal(tempLogin.status, 200);
     assert.equal(tempLogin.json.admin.mustChangePassword, true);
+    secondAdminCookie = extractSessionCookie(tempLogin.headers);
+  });
+
+  it('soporta tablero de 1000 números, combos, consulta de boletas, imagen OG y límites de plan', async () => {
+    // Imagen OG de la rifa existente con prizeImage
+    const ogImg = await request(`/api/public/raffles/${raffleSlug}/og-image`);
+    assert.equal(ogImg.status, 200);
+    assert.equal(ogImg.headers.get('content-type'), 'image/png');
+
+    // otro_admin (plan free, max_raffles = 1) crea su 1ra rifa de 1000 números con combo 3x25000
+    const r1 = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: secondAdminCookie,
+      body: JSON.stringify({
+        name: 'Mega Rifa 1000',
+        slug: 'mega-rifa-1000',
+        drawDate: '2026-12-28',
+        prizeText: 'Carro 0km',
+        organizerName: 'Otro Organizador',
+        organizerPhone: '3157778899',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        boardSize: 1000,
+        comboCount: 3,
+        comboPriceCop: 25000,
+        paymentInstructions: 'Nequi 3157778899',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r1.status, 201);
+    assert.equal(r1.json.raffle.boardSize, 1000);
+    assert.equal(r1.json.raffle.comboCount, 3);
+    assert.equal(r1.json.raffle.comboPriceCop, 25000);
+
+    // 2da rifa bloqueada por límite de Plan Gratis
+    const r2Blocked = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: secondAdminCookie,
+      body: JSON.stringify({
+        name: 'Segunda Rifa Bloqueada',
+        drawDate: '2026-12-29',
+        prizeText: 'Premio 2',
+        organizerName: 'Otro Organizador',
+        organizerPhone: '3157778899',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        paymentInstructions: 'Nequi 3157778899',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r2Blocked.status, 403);
+
+    // Admin principal mejora a otro_admin a Plan Pro -> ya puede crear 2da rifa
+    const listUsers = await request('/api/admin/users', { cookie: adminCookie });
+    const otro = listUsers.json.users.find((u: any) => u.username === 'otro_admin');
+    const upgradeRes = await request(`/api/admin/users/${otro.id}/plan`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ plan: 'pro', maxRaffles: 999 }),
+    });
+    assert.equal(upgradeRes.status, 200);
+
+    const r2Ok = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: secondAdminCookie,
+      body: JSON.stringify({
+        name: 'Segunda Rifa Pro',
+        drawDate: '2026-12-29',
+        prizeText: 'Premio 2',
+        organizerName: 'Otro Organizador',
+        organizerPhone: '3157778899',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        paymentInstructions: 'Nequi 3157778899',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r2Ok.status, 201);
+
+    // Reserva 4 números de 3 cifras con combo 3x25000 -> total 35000 (1 combo + 1 suelto)
+    const reserveRes = await request('/api/public/raffles/mega-rifa-1000/reserve', {
+      method: 'POST',
+      body: JSON.stringify({
+        numbers: ['007', '123', '456', '999'],
+        fullName: 'Sofía Vargas',
+        phone: '3112223344',
+      }),
+    });
+    assert.equal(reserveRes.status, 201);
+    assert.equal(reserveRes.json.reservation.totalCop, 35000);
+
+    // Consulta "mis números" por celular
+    const myTickets = await request('/api/public/raffles/mega-rifa-1000/my-tickets', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '3112223344' }),
+    });
+    assert.equal(myTickets.status, 200);
+    assert.equal(myTickets.json.found, true);
+    assert.equal(myTickets.json.totalCop, 35000);
+    assert.deepEqual(
+      myTickets.json.tickets.map((t: any) => t.number),
+      ['007', '123', '456', '999']
+    );
   });
 });

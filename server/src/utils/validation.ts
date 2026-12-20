@@ -40,6 +40,45 @@ export function isValidTwoDigitNumber(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9]{2}$/.test(value);
 }
 
+export function isValidBoardSize(value: unknown): value is 50 | 100 | 1000 {
+  return value === 50 || value === 100 || value === 1000;
+}
+
+export function isValidTicketNumberForBoard(value: unknown, boardSize: number): value is string {
+  if (typeof value !== 'string') return false;
+  if (boardSize === 1000) return /^[0-9]{3}$/.test(value);
+  if (boardSize === 50) return /^[0-4][0-9]$/.test(value);
+  return /^[0-9]{2}$/.test(value);
+}
+
+export function formatBoardNumber(index: number, boardSize: number): string {
+  return String(index).padStart(boardSize === 1000 ? 3 : 2, '0');
+}
+
+export function calculateTotalCop(
+  count: number,
+  ticketPriceCop: number,
+  comboCount?: number | null,
+  comboPriceCop?: number | null
+): number {
+  if (count <= 0) return 0;
+  if (comboCount && comboCount >= 2 && comboPriceCop && comboPriceCop > 0) {
+    const combos = Math.floor(count / comboCount);
+    const remainder = count % comboCount;
+    return combos * comboPriceCop + remainder * ticketPriceCop;
+  }
+  return count * ticketPriceCop;
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function normalizePhone(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const digits = value.replace(/\D/g, '');

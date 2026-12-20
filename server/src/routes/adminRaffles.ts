@@ -3,9 +3,12 @@ import { getDb } from '../db/connection.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../services/expiration.js';
 import {
+  calculateTotalCop,
   csvEscape,
+  formatBoardNumber,
+  isValidBoardSize,
   isValidDateYmd,
-  isValidTwoDigitNumber,
+  isValidTicketNumberForBoard,
   normalizePhone,
   normalizeText,
   slugify,
@@ -29,6 +32,9 @@ interface RaffleDbRow {
   organizer_phone: string;
   lottery_name: string;
   ticket_price_cop: number;
+  board_size: number;
+  combo_count: number | null;
+  combo_price_cop: number | null;
   payment_instructions: string;
   release_hours: number;
   status: 'draft' | 'active' | 'closed';
@@ -50,6 +56,12 @@ function toAdminRaffleDto(r: RaffleDbRow) {
     organizerPhone: r.organizer_phone ?? '',
     lotteryName: r.lottery_name,
     ticketPriceCop: Number(r.ticket_price_cop),
+    boardSize: Number(r.board_size ?? 100),
+    comboCount: r.combo_count !== null && r.combo_count !== undefined ? Number(r.combo_count) : null,
+    comboPriceCop:
+      r.combo_price_cop !== null && r.combo_price_cop !== undefined
+        ? Number(r.combo_price_cop)
+        : null,
     paymentInstructions: r.payment_instructions,
     releaseHours: Number(r.release_hours),
     status: r.status,
@@ -76,6 +88,15 @@ function parseRafflePayload(body: Record<string, unknown>) {
   const prizeText = normalizeText(body?.prizeText, 300);
   const lotteryName = normalizeText(body?.lotteryName, 100);
   const ticketPriceCop = Number(body?.ticketPriceCop);
+  const boardSize = body?.boardSize === undefined ? 100 : Number(body.boardSize);
+  const rawComboCount =
+    body?.comboCount === undefined || body?.comboCount === null || body?.comboCount === ''
+      ? null
+      : Number(body.comboCount);
+  const rawComboPrice =
+    body?.comboPriceCop === undefined || body?.comboPriceCop === null || body?.comboPriceCop === ''
+      ? null
+      : Number(body.comboPriceCop);
   const paymentInstructions = normalizeText(body?.paymentInstructions, 2000);
   const releaseHours = body?.releaseHours === undefined ? 24 : Number(body.releaseHours);
   const status = typeof body?.status === 'string' ? body.status : 'active';
@@ -115,6 +136,26 @@ function parseRafflePayload(body: Record<string, unknown>) {
   if (!Number.isInteger(ticketPriceCop) || ticketPriceCop < 1000 || ticketPriceCop > 50_000_000) {
     return { error: 'El valor por número debe ser un número entero desde $1.000 COP.' };
   }
+  if (!isValidBoardSize(boardSize)) {
+    return { error: 'El tamaño del tablero debe ser 50, 100 o 1000 números.' };
+  }
+  if ((rawComboCount !== null && rawComboPrice === null) || (rawComboCount === null && rawComboPrice !== null)) {
+    return { error: 'Para activar una promoción en combo, indica tanto la cantidad como el precio del combo.' };
+  }
+  if (rawComboCount !== null && rawComboPrice !== null) {
+    if (!Number.isInteger(rawComboCount) || rawComboCount < 2 || rawComboCount > 50) {
+      return { error: 'La cantidad del combo debe estar entre 2 y 50 números.' };
+    }
+    if (
+      !Number.isInteger(rawComboPrice) ||
+      rawComboPrice < 1000 ||
+      rawComboPrice >= rawComboCount * ticketPriceCop
+    ) {
+      return {
+        error: 'El precio del combo debe ser al menos $1.000 COP y menor al precio normal sumado.',
+      };
+    }
+  }
   if (paymentInstructions.length < 5) {
     return { error: 'Escribe las instrucciones de pago (Nequi, Daviplata, cuenta, llave, etc.).' };
   }
@@ -136,6 +177,9 @@ function parseRafflePayload(body: Record<string, unknown>) {
       organizerPhone: organizerPhone || '',
       lotteryName,
       ticketPriceCop,
+      boardSize,
+      comboCount: rawComboCount,
+      comboPriceCop: rawComboPrice,
       paymentInstructions,
       releaseHours,
       status: status as 'draft' | 'active' | 'closed',
@@ -187,10 +231,11 @@ adminRafflesRouter.get('/', async (req, res, next) => {
         const pending = Number(r.pending_count ?? 0);
         const paid = Number(r.paid_count ?? 0);
         const ticketPriceCop = Number(r.ticket_price_cop);
+        const boardSize = Number(r.board_size ?? 100);
         return {
           ...toAdminRaffleDto(r),
           counts: {
-            available: 100 - pending - paid,
+            available: Math.max(0, boardSize - pending - paid),
             pending,
             paid,
           },
@@ -206,13 +251,27 @@ adminRafflesRouter.get('/', async (req, res, next) => {
 
 adminRafflesRouter.post('/', async (req, res, next) => {
   try {
+    const db = getDb();
+    if (req.admin!.username !== 'admin' && req.admin!.plan !== 'pro') {
+      const countRow = await db.queryOne<{ total: number | string }>(
+        'SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ?',
+        [req.admin!.id]
+      );
+      const currentCount = Number(countRow?.total ?? 0);
+      if (currentCount >= req.admin!.maxRaffles) {
+        res.status(403).json({
+          error: `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s). Mejora a Plan Pro o solicita más cupos al administrador.`,
+        });
+        return;
+      }
+    }
+
     const parsed = parseRafflePayload(req.body ?? {});
     if ('error' in parsed) {
       res.status(400).json({ error: parsed.error });
       return;
     }
 
-    const db = getDb();
     const data = parsed.data;
     let slug = data.customSlug;
 
@@ -233,8 +292,9 @@ adminRafflesRouter.post('/', async (req, res, next) => {
       `INSERT INTO raffles (
          admin_id, slug, name, description, draw_date, prize_text, prize_image,
          organizer_name, organizer_phone, lottery_name,
-         ticket_price_cop, payment_instructions, release_hours, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ticket_price_cop, board_size, combo_count, combo_price_cop,
+         payment_instructions, release_hours, status, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.admin!.id,
         slug,
@@ -247,6 +307,9 @@ adminRafflesRouter.post('/', async (req, res, next) => {
         data.organizerPhone,
         data.lotteryName,
         data.ticketPriceCop,
+        data.boardSize,
+        data.comboCount,
+        data.comboPriceCop,
         data.paymentInstructions,
         data.releaseHours,
         data.status,
@@ -281,6 +344,20 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
 
     const db = getDb();
     const data = parsed.data;
+    const existingBoardSize = Number(existing.board_size ?? 100);
+    if (data.boardSize !== existingBoardSize) {
+      const takenCountRow = await db.queryOne<{ total: number | string }>(
+        'SELECT COUNT(*) AS total FROM raffle_numbers WHERE raffle_id = ?',
+        [raffleId]
+      );
+      if (Number(takenCountRow?.total ?? 0) > 0) {
+        res.status(400).json({
+          error:
+            'No puedes cambiar el tamaño del tablero porque esta rifa ya tiene números apartados o pagados.',
+        });
+        return;
+      }
+    }
     const nextSlug = data.customSlug || existing.slug;
 
     if (nextSlug !== existing.slug) {
@@ -301,8 +378,8 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
       `UPDATE raffles
        SET slug = ?, name = ?, description = ?, draw_date = ?, prize_text = ?,
            prize_image = ?, organizer_name = ?, organizer_phone = ?, lottery_name = ?,
-           ticket_price_cop = ?, payment_instructions = ?,
-           release_hours = ?, status = ?, updated_at = ?
+           ticket_price_cop = ?, board_size = ?, combo_count = ?, combo_price_cop = ?,
+           payment_instructions = ?, release_hours = ?, status = ?, updated_at = ?
        WHERE id = ? AND admin_id = ?`,
       [
         nextSlug,
@@ -315,6 +392,9 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
         data.organizerPhone,
         data.lotteryName,
         data.ticketPriceCop,
+        data.boardSize,
+        data.comboCount,
+        data.comboPriceCop,
         data.paymentInstructions,
         data.releaseHours,
         data.status,
@@ -453,14 +533,30 @@ adminRafflesRouter.get('/:id', async (req, res, next) => {
       }
     }
 
+    const comboCount =
+      raffle.combo_count !== null && raffle.combo_count !== undefined
+        ? Number(raffle.combo_count)
+        : null;
+    const comboPriceCop =
+      raffle.combo_price_cop !== null && raffle.combo_price_cop !== undefined
+        ? Number(raffle.combo_price_cop)
+        : null;
+    const boardSize = Number(raffle.board_size ?? 100);
+
     for (const entry of buyersMap.values()) {
       if (entry.pendingNumbers.length === 0) entry.status = 'paid';
       else if (entry.paidNumbers.length === 0) entry.status = 'pending';
       else entry.status = 'mixed';
+      entry.totalCop = calculateTotalCop(
+        entry.numbers.length,
+        ticketPriceCop,
+        comboCount,
+        comboPriceCop
+      );
     }
 
-    const numbers = Array.from({ length: 100 }, (_, i) => {
-      const num = String(i).padStart(2, '0');
+    const numbers = Array.from({ length: boardSize }, (_, i) => {
+      const num = formatBoardNumber(i, boardSize);
       const hit = byNumber.get(num);
       if (!hit) {
         return {
@@ -492,7 +588,7 @@ adminRafflesRouter.get('/:id', async (req, res, next) => {
     res.json({
       raffle: toAdminRaffleDto(raffle),
       counts: {
-        available: 100 - pendingCount - paidCount,
+        available: Math.max(0, boardSize - pendingCount - paidCount),
         pending: pendingCount,
         paid: paidCount,
         totalCollectedCop: paidCount * ticketPriceCop,
@@ -510,14 +606,13 @@ adminRafflesRouter.post('/:id/numbers/:number/confirm', async (req, res, next) =
   try {
     const raffleId = Number(req.params.id);
     const number = req.params.number;
-    if (!isValidTwoDigitNumber(number)) {
-      res.status(400).json({ error: 'Número inválido.' });
-      return;
-    }
-
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (!isValidTicketNumberForBoard(number, Number(raffle.board_size ?? 100))) {
+      res.status(400).json({ error: 'Número inválido.' });
       return;
     }
 
@@ -573,14 +668,13 @@ adminRafflesRouter.post('/:id/numbers/:number/release', async (req, res, next) =
   try {
     const raffleId = Number(req.params.id);
     const number = req.params.number;
-    if (!isValidTwoDigitNumber(number)) {
-      res.status(400).json({ error: 'Número inválido.' });
-      return;
-    }
-
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (!isValidTicketNumberForBoard(number, Number(raffle.board_size ?? 100))) {
+      res.status(400).json({ error: 'Número inválido.' });
       return;
     }
 
@@ -608,14 +702,13 @@ adminRafflesRouter.post('/:id/numbers/:number/reassign', async (req, res, next) 
   try {
     const raffleId = Number(req.params.id);
     const number = req.params.number;
-    if (!isValidTwoDigitNumber(number)) {
-      res.status(400).json({ error: 'Número inválido.' });
-      return;
-    }
-
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (!isValidTicketNumberForBoard(number, Number(raffle.board_size ?? 100))) {
+      res.status(400).json({ error: 'Número inválido.' });
       return;
     }
 
@@ -723,9 +816,12 @@ adminRafflesRouter.post('/:id/numbers/assign', async (req, res, next) => {
       return;
     }
 
+    const boardSize = Number(raffle.board_size ?? 100);
     const rawNumbers: unknown[] = Array.isArray(req.body?.numbers) ? req.body.numbers : [];
     const numbers: string[] = Array.from(
-      new Set(rawNumbers.filter(isValidTwoDigitNumber))
+      new Set(
+        rawNumbers.filter((n): n is string => isValidTicketNumberForBoard(n, boardSize))
+      )
     ).sort();
     const fullName = normalizeText(req.body?.fullName, 100);
     const phone = normalizePhone(req.body?.phone);
@@ -883,10 +979,16 @@ adminRafflesRouter.post('/:id/winner', async (req, res, next) => {
     }
 
     const winningNumber = req.body?.winningNumber;
-    if (!isValidTwoDigitNumber(winningNumber)) {
+    const boardSize = Number(raffle.board_size ?? 100);
+    if (!isValidTicketNumberForBoard(winningNumber, boardSize)) {
       res
         .status(400)
-        .json({ error: 'Ingresa un número ganador válido de dos cifras (00 a 99).' });
+        .json({
+          error:
+            boardSize === 1000
+              ? 'Ingresa un número ganador válido de tres cifras (000 a 999).'
+              : 'Ingresa un número ganador válido para este tablero.',
+        });
       return;
     }
 
@@ -1019,11 +1121,24 @@ adminRafflesRouter.get('/:id/export-csv', async (req, res, next) => {
       .join(',');
 
     const ticketPriceCop = Number(raffle.ticket_price_cop);
+    const comboCount =
+      raffle.combo_count !== null && raffle.combo_count !== undefined
+        ? Number(raffle.combo_count)
+        : null;
+    const comboPriceCop =
+      raffle.combo_price_cop !== null && raffle.combo_price_cop !== undefined
+        ? Number(raffle.combo_price_cop)
+        : null;
     const lines = [header];
     for (const entry of grouped.values()) {
       const statusLabel =
         entry.pendingCount === 0 ? 'Pagado' : entry.paidCount === 0 ? 'Pendiente' : 'Parcial';
-      const totalCop = entry.numbers.length * ticketPriceCop;
+      const totalCop = calculateTotalCop(
+        entry.numbers.length,
+        ticketPriceCop,
+        comboCount,
+        comboPriceCop
+      );
       lines.push(
         [
           entry.fullName,

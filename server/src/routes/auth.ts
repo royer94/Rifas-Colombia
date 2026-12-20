@@ -86,8 +86,10 @@ authRouter.post('/login', async (req, res, next) => {
       password_hash: string;
       display_name: string;
       must_change_password: number;
+      plan: string;
+      max_raffles: number;
     }>(
-      'SELECT id, username, password_hash, display_name, must_change_password FROM admins WHERE lower(username) = ?',
+      'SELECT id, username, password_hash, display_name, must_change_password, plan, max_raffles FROM admins WHERE lower(username) = ?',
       [username]
     );
 
@@ -118,6 +120,8 @@ authRouter.post('/login', async (req, res, next) => {
         username: admin.username,
         displayName: admin.display_name,
         mustChangePassword: Number(admin.must_change_password) === 1,
+        plan: admin.plan === 'pro' ? 'pro' : 'free',
+        maxRaffles: Number(admin.max_raffles ?? 1),
       },
     });
   } catch (err) {
@@ -160,8 +164,8 @@ authRouter.post('/register', async (req, res, next) => {
     const passwordHash = bcrypt.hashSync(password, 12);
     const now = new Date().toISOString();
     const adminId = await db.insertReturningId(
-      `INSERT INTO admins (username, password_hash, display_name, must_change_password, created_at)
-       VALUES (?, ?, ?, 0, ?)`,
+      `INSERT INTO admins (username, password_hash, display_name, must_change_password, plan, max_raffles, created_at)
+       VALUES (?, ?, ?, 0, 'free', 1, ?)`,
       [username, passwordHash, displayName, now]
     );
 
@@ -174,6 +178,8 @@ authRouter.post('/register', async (req, res, next) => {
         username,
         displayName,
         mustChangePassword: false,
+        plan: 'free',
+        maxRaffles: 1,
       },
     });
   } catch (err) {
