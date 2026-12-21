@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  Activity,
   ArrowLeft,
+  BadgePercent,
   Check,
   CheckCircle2,
   Clock,
@@ -9,16 +11,24 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  FileImage,
   MessageCircle,
+  Plus,
   RefreshCw,
   Search,
+  Trash2,
   Trophy,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { GridNumberItem, NumberGrid, NumberLegend } from '../components/NumberGrid';
-import { AdminRaffleFormInitial, RaffleFormModal } from '../components/RaffleFormModal';
+import {
+  AdminRaffleFormInitial,
+  ExtraPrizeItem,
+  RaffleFormModal,
+} from '../components/RaffleFormModal';
 import { ApiError, apiFetch } from '../utils/api';
 import {
   buildPaymentConfirmedWhatsAppMessage,
@@ -33,6 +43,8 @@ import {
 
 interface AdminNumberDetail extends GridNumberItem {
   paymentMethod?: string;
+  paymentProof?: string;
+  sellerName?: string | null;
   reservedAt?: string;
   expiresAt?: string | null;
   paidAt?: string | null;
@@ -55,14 +67,39 @@ interface ParticipantRow {
   totalCop: number;
   status: 'pending' | 'paid' | 'mixed';
   paymentMethods: string[];
+  proofImages?: string[];
+  sellerName?: string | null;
   createdAt: string;
   earliestExpiresAt: string | null;
+}
+
+interface SellerRow {
+  id: number;
+  name: string;
+  code: string;
+  phone: string;
+  commissionPct: number;
+  pendingCount: number;
+  paidCount: number;
+  totalCollectedCop: number;
+  commissionCop: number;
+  createdAt: string;
+}
+
+interface AuditLogRow {
+  id: number;
+  actorName: string;
+  action: string;
+  details: string;
+  createdAt: string;
 }
 
 interface AdminRaffleDetailResponse {
   raffle: AdminRaffleFormInitial & {
     id: number;
     winningNumber: string | null;
+    viewsCount?: number;
+    extraPrizes?: ExtraPrizeItem[];
     createdAt: string;
     updatedAt: string;
   };
@@ -75,6 +112,8 @@ interface AdminRaffleDetailResponse {
   };
   numbers: AdminNumberDetail[];
   participants: ParticipantRow[];
+  sellers?: SellerRow[];
+  auditLogs?: AuditLogRow[];
 }
 
 const PAYMENT_METHODS = ['Nequi', 'Daviplata', 'Efectivo', 'Transferencia', 'Llave Bre-B'];
@@ -85,8 +124,16 @@ export function AdminRaffleManagePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'board' | 'participants'>('board');
+  const [activeTab, setActiveTab] = useState<'board' | 'participants' | 'sellers' | 'activity'>('board');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
+  const [sellerName, setSellerName] = useState('');
+  const [sellerCode, setSellerCode] = useState('');
+  const [sellerPhone, setSellerPhone] = useState('');
+  const [sellerCommission, setSellerCommission] = useState('10');
+  const [sellerBusy, setSellerBusy] = useState(false);
+  const [sellerError, setSellerError] = useState('');
+  const [copiedSellerCode, setCopiedSellerCode] = useState<string | null>(null);
 
   // Modal de inspección / acción de número tomado
   const [inspectedNumber, setInspectedNumber] = useState<AdminNumberDetail | null>(null);
@@ -125,6 +172,7 @@ export function AdminRaffleManagePage() {
   // Modales de edición y ganador
   const [showEditModal, setShowEditModal] = useState(false);
   const [showWinnerModal, setShowWinnerModal] = useState(false);
+  const [winnerPrizeId, setWinnerPrizeId] = useState('');
   const [winnerInput, setWinnerInput] = useState('');
   const [winnerError, setWinnerError] = useState('');
 
@@ -373,7 +421,10 @@ export function AdminRaffleManagePage() {
     try {
       await apiFetch(`/api/admin/raffles/${data.raffle.id}/winner`, {
         method: 'POST',
-        body: JSON.stringify({ winningNumber: winnerInput }),
+        body: JSON.stringify({
+          winningNumber: winnerInput,
+          prizeId: winnerPrizeId || undefined,
+        }),
       });
       setShowWinnerModal(false);
       await fetchDetail(true);
@@ -604,6 +655,30 @@ export function AdminRaffleManagePage() {
               <Users className="w-4 h-4" />
               <span>Participantes ({data.participants.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sellers')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                activeTab === 'sellers'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BadgePercent className="w-4 h-4" />
+              <span>Vendedores ({(data.sellers ?? []).length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('activity')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                activeTab === 'activity'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity className="w-4 h-4" />
+              <span>Actividad</span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -636,6 +711,7 @@ export function AdminRaffleManagePage() {
             <button
               type="button"
               onClick={() => {
+                setWinnerPrizeId('');
                 setWinnerInput(raffle.winningNumber ?? '');
                 setWinnerError('');
                 setShowWinnerModal(true);
@@ -783,8 +859,19 @@ export function AdminRaffleManagePage() {
 
                         <p className="text-xs text-slate-400">
                           Apartado: {formatDateTimeCo(p.createdAt)}
+                          {p.sellerName ? ` · Vendedor: ${p.sellerName}` : ''}
                           {p.paymentMethods.length > 0 && ` · Pago: ${p.paymentMethods.join(', ')}`}
                         </p>
+                        {p.proofImages && p.proofImages.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setProofPreviewUrl(p.proofImages![0])}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-800 mt-1"
+                          >
+                            <FileImage className="w-3.5 h-3.5" />
+                            <span>Ver comprobante adjunto</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -840,6 +927,238 @@ export function AdminRaffleManagePage() {
                 })}
               </div>
             )}
+          </section>
+        )}
+
+        {activeTab === 'sellers' && (
+          <section className="space-y-4">
+            <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs space-y-4">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Agregar vendedor o aliado
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Cada vendedor recibe un enlace único para medir sus ventas y comisión automáticamente.
+                </p>
+              </div>
+              {sellerError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-800">
+                  {sellerError}
+                </div>
+              )}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSellerError('');
+                  setSellerBusy(true);
+                  try {
+                    await apiFetch(`/api/admin/raffles/${raffle.id}/sellers`, {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        name: sellerName.trim(),
+                        code: sellerCode.trim(),
+                        phone: sellerPhone.trim(),
+                        commissionPct: Number(sellerCommission) || 0,
+                      }),
+                    });
+                    setSellerName('');
+                    setSellerCode('');
+                    setSellerPhone('');
+                    setSellerCommission('10');
+                    await fetchDetail(true);
+                  } catch (err) {
+                    setSellerError(
+                      err instanceof ApiError ? err.message : 'No se pudo agregar el vendedor.'
+                    );
+                  } finally {
+                    setSellerBusy(false);
+                  }
+                }}
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"
+              >
+                <input
+                  type="text"
+                  required
+                  value={sellerName}
+                  onChange={(e) => setSellerName(e.target.value)}
+                  placeholder="Nombre (ej: Laura)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={sellerCode}
+                  onChange={(e) => setSellerCode(e.target.value.toUpperCase())}
+                  placeholder="Código (ej: LAURA10)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase"
+                />
+                <input
+                  type="tel"
+                  value={sellerPhone}
+                  onChange={(e) => setSellerPhone(e.target.value)}
+                  placeholder="WhatsApp (opcional)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={sellerCommission}
+                  onChange={(e) => setSellerCommission(e.target.value)}
+                  placeholder="% comisión"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={sellerBusy}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 text-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{sellerBusy ? 'Guardando...' : 'Agregar'}</span>
+                </button>
+              </form>
+            </div>
+
+            {(data.sellers ?? []).length === 0 ? (
+              <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-slate-500">
+                Aún no has agregado vendedores para esta rifa.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(data.sellers ?? []).map((seller) => {
+                  const sellerUrl = `${window.location.origin}/r/${raffle.slug}?v=${seller.code}`;
+                  return (
+                    <div
+                      key={seller.id}
+                      className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-extrabold text-slate-900">{seller.name}</h3>
+                          <p className="text-xs text-slate-500">
+                            Código: <strong>{seller.code}</strong> · Comisión:{' '}
+                            <strong>{seller.commissionPct}%</strong>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`¿Eliminar al vendedor ${seller.name}?`)) return;
+                            await apiFetch(`/api/admin/raffles/${raffle.id}/sellers/${seller.id}`, {
+                              method: 'DELETE',
+                            });
+                            await fetchDetail(true);
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                          title="Eliminar vendedor"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 rounded-xl p-2.5">
+                        <div>
+                          <p className="text-slate-500">Pagados</p>
+                          <p className="font-extrabold text-emerald-700">{seller.paidCount}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Pendientes</p>
+                          <p className="font-extrabold text-amber-700">{seller.pendingCount}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500">Comisión</p>
+                          <p className="font-extrabold text-indigo-700">
+                            {formatCop(seller.commissionCop)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(sellerUrl);
+                            setCopiedSellerCode(seller.code);
+                            setTimeout(() => setCopiedSellerCode(null), 2000);
+                          } catch {
+                            window.prompt('Copia el enlace del vendedor:', sellerUrl);
+                          }
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 py-2 text-xs font-bold text-slate-700"
+                      >
+                        {copiedSellerCode === seller.code ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>¡Enlace copiado!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar enlace (?v={seller.code})</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'activity' && (
+          <section className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+                <p className="text-xs font-bold text-slate-500 uppercase flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Visitas al tablero</span>
+                </p>
+                <p className="mt-1 text-2xl font-extrabold text-slate-900">
+                  {raffle.viewsCount ?? 0}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+                <p className="text-xs font-bold text-slate-500 uppercase">Ocupación del tablero</p>
+                <p className="mt-1 text-2xl font-extrabold text-indigo-700">
+                  {Math.round(
+                    ((counts.paid + counts.pending) / Math.max(1, raffle.boardSize ?? 100)) * 100
+                  )}
+                  %
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+                <p className="text-xs font-bold text-slate-500 uppercase">Compradores únicos</p>
+                <p className="mt-1 text-2xl font-extrabold text-emerald-700">
+                  {data.participants.length}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-xs space-y-3">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Historial de actividad reciente
+              </h2>
+              {(data.auditLogs ?? []).length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Aún no hay movimientos registrados en esta rifa.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {(data.auditLogs ?? []).map((log) => (
+                    <div key={log.id} className="py-2.5 flex items-start justify-between gap-3 text-sm">
+                      <div>
+                        <p className="text-slate-800">
+                          <strong className="text-slate-950">{log.actorName}</strong> · {log.details}
+                        </p>
+                      </div>
+                      <span className="text-xs text-slate-400 shrink-0">
+                        {formatDateTimeCo(log.createdAt)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
         )}
       </main>
@@ -914,6 +1233,23 @@ export function AdminRaffleManagePage() {
                   Pagado el {formatDateTimeCo(inspectedNumber.paidAt)}
                   {inspectedNumber.paymentMethod ? ` (${inspectedNumber.paymentMethod})` : ''}
                 </p>
+              )}
+              {inspectedNumber.sellerName && (
+                <p className="text-xs text-indigo-800 font-semibold">
+                  Vendedor: {inspectedNumber.sellerName}
+                </p>
+              )}
+              {inspectedNumber.paymentProof && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setProofPreviewUrl(inspectedNumber.paymentProof!)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 text-xs font-bold text-indigo-800"
+                  >
+                    <FileImage className="w-4 h-4" />
+                    <span>Ver comprobante de pago</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1253,6 +1589,34 @@ export function AdminRaffleManagePage() {
             )}
 
             <form onSubmit={handleSaveWinner} className="space-y-4">
+              {raffle.extraPrizes && raffle.extraPrizes.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Premio a sortear
+                  </label>
+                  <select
+                    value={winnerPrizeId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setWinnerPrizeId(nextId);
+                      if (!nextId) {
+                        setWinnerInput(raffle.winningNumber ?? '');
+                      } else {
+                        const found = raffle.extraPrizes?.find((p) => p.id === nextId);
+                        setWinnerInput(found?.winningNumber ?? '');
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold"
+                  >
+                    <option value="">Premio mayor (cierra la rifa)</option>
+                    {raffle.extraPrizes.map((ep) => (
+                      <option key={ep.id} value={ep.id}>
+                        Premio adicional: {ep.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <input
                 type="text"
                 inputMode="numeric"
@@ -1277,6 +1641,34 @@ export function AdminRaffleManagePage() {
                 {actionBusy ? 'Guardando...' : 'Cerrar rifa y publicar ganador'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {proofPreviewUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setProofPreviewUrl(null)}
+        >
+          <div
+            className="relative max-w-lg w-full rounded-3xl bg-white p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900 text-sm">Comprobante de pago</h3>
+              <button
+                type="button"
+                onClick={() => setProofPreviewUrl(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={proofPreviewUrl}
+              alt="Comprobante de pago"
+              className="w-full max-h-[75vh] object-contain rounded-2xl border border-slate-200 bg-slate-50"
+            />
           </div>
         </div>
       )}

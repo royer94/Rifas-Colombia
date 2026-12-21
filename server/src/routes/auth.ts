@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { getDb } from '../db/connection.js';
@@ -9,11 +10,13 @@ import {
   createSession,
   deleteSession,
   getClientIp,
+  hashSessionToken,
   recordFailedLogin,
   requireAdmin,
   setSessionCookie,
 } from '../middleware/auth.js';
-import { normalizePhone, normalizeText } from '../utils/validation.js';
+import { sendPasswordResetEmail } from '../services/email.js';
+import { isValidEmail, normalizePhone, normalizeText } from '../utils/validation.js';
 
 export const authRouter = Router();
 
@@ -86,11 +89,12 @@ authRouter.post('/login', async (req, res, next) => {
       username: string;
       password_hash: string;
       display_name: string;
+      email: string;
       must_change_password: number;
       plan: string;
       max_raffles: number;
     }>(
-      'SELECT id, username, password_hash, display_name, must_change_password, plan, max_raffles FROM admins WHERE lower(username) = ?',
+      'SELECT id, username, password_hash, display_name, email, must_change_password, plan, max_raffles FROM admins WHERE lower(username) = ?',
       [username]
     );
 
@@ -120,6 +124,7 @@ authRouter.post('/login', async (req, res, next) => {
         id: adminId,
         username: admin.username,
         displayName: admin.display_name,
+        email: admin.email ?? '',
         mustChangePassword: Number(admin.must_change_password) === 1,
         plan: admin.plan === 'pro' ? 'pro' : 'free',
         maxRaffles: Number(admin.max_raffles ?? 1),
@@ -134,6 +139,7 @@ authRouter.post('/register', async (req, res, next) => {
   try {
     const username = normalizeText(req.body?.username, 32).toLowerCase();
     const displayName = normalizeText(req.body?.displayName, 80);
+    const email = normalizeText(req.body?.email, 160).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
@@ -145,6 +151,10 @@ authRouter.post('/register', async (req, res, next) => {
     }
     if (displayName.length < 2) {
       res.status(400).json({ error: 'Ingresa tu nombre para mostrar (mínimo 2 caracteres).' });
+      return;
+    }
+    if (email && !isValidEmail(email)) {
+      res.status(400).json({ error: 'Ingresa un correo electrónico válido o déjalo vacío.' });
       return;
     }
     if (password.length < 8) {
@@ -161,13 +171,23 @@ authRouter.post('/register', async (req, res, next) => {
       res.status(409).json({ error: 'Ese nombre de usuario ya está en uso.' });
       return;
     }
+    if (email) {
+      const existingEmail = await db.queryOne<{ id: number }>(
+        'SELECT id FROM admins WHERE lower(email) = ?',
+        [email]
+      );
+      if (existingEmail) {
+        res.status(409).json({ error: 'Ese correo ya está asociado a otra cuenta.' });
+        return;
+      }
+    }
 
     const passwordHash = bcrypt.hashSync(password, 12);
     const now = new Date().toISOString();
     const adminId = await db.insertReturningId(
-      `INSERT INTO admins (username, password_hash, display_name, must_change_password, plan, max_raffles, created_at)
-       VALUES (?, ?, ?, 0, 'free', 1, ?)`,
-      [username, passwordHash, displayName, now]
+      `INSERT INTO admins (username, password_hash, display_name, email, must_change_password, plan, max_raffles, created_at)
+       VALUES (?, ?, ?, ?, 0, 'free', 1, ?)`,
+      [username, passwordHash, displayName, email, now]
     );
 
     const { rawToken, expiresAt } = await createSession(adminId);
@@ -178,6 +198,7 @@ authRouter.post('/register', async (req, res, next) => {
         id: adminId,
         username,
         displayName,
+        email,
         mustChangePassword: false,
         plan: 'free',
         maxRaffles: 1,
@@ -235,6 +256,141 @@ authRouter.post('/change-password', requireAdmin, async (req, res, next) => {
       newHash,
       req.admin!.id,
     ]);
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.put('/email', requireAdmin, async (req, res, next) => {
+  try {
+    const email = normalizeText(req.body?.email, 160).toLowerCase();
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+      return;
+    }
+
+    const db = getDb();
+    const conflict = await db.queryOne<{ id: number }>(
+      'SELECT id FROM admins WHERE lower(email) = ? AND id != ?',
+      [email, req.admin!.id]
+    );
+    if (conflict) {
+      res.status(409).json({ error: 'Ese correo ya está en uso por otra cuenta.' });
+      return;
+    }
+
+    await db.execute('UPDATE admins SET email = ? WHERE id = ?', [email, req.admin!.id]);
+    res.json({ ok: true, email });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/forgot-email', async (req, res, next) => {
+  try {
+    const email = normalizeText(req.body?.email, 160).toLowerCase();
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+      return;
+    }
+
+    const db = getDb();
+    const admin = await db.queryOne<{ id: number; username: string; display_name: string }>(
+      'SELECT id, username, display_name FROM admins WHERE lower(email) = ?',
+      [email]
+    );
+
+    if (!admin) {
+      if (!process.env.RESEND_API_KEY?.trim()) {
+        res.status(503).json({
+          error:
+            'El envío automático por correo aún no está configurado en el servidor. Usa la opción "Por WhatsApp".',
+        });
+        return;
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    const tokenHash = hashSessionToken(rawToken);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+
+    await db.execute(
+      `INSERT INTO password_reset_tokens (id, admin_id, expires_at, used_at, created_at)
+       VALUES (?, ?, ?, NULL, ?)`,
+      [tokenHash, Number(admin.id), expiresAt, now.toISOString()]
+    );
+
+    const proto = req.headers['x-forwarded-proto'] === 'http' ? 'http' : req.protocol || 'https';
+    const host = req.headers.host || 'localhost:5173';
+    const resetUrl = `${proto}://${host}/admin?reset_token=${rawToken}`;
+
+    const sent = await sendPasswordResetEmail({
+      to: email,
+      displayName: admin.display_name,
+      username: admin.username,
+      resetUrl,
+    });
+
+    if (!sent.sent && sent.reason === 'NO_EMAIL_PROVIDER') {
+      res.status(503).json({
+        error:
+          'El envío automático por correo aún no está configurado en el servidor (falta RESEND_API_KEY). Usa la opción "Por WhatsApp".',
+      });
+      return;
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/reset-with-token', async (req, res, next) => {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (token.length < 20) {
+      res.status(400).json({ error: 'Enlace de recuperación inválido.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
+      return;
+    }
+
+    const db = getDb();
+    const tokenHash = hashSessionToken(token);
+    const nowIso = new Date().toISOString();
+
+    const row = await db.queryOne<{ admin_id: number; used_at: string | null; expires_at: string }>(
+      'SELECT admin_id, used_at, expires_at FROM password_reset_tokens WHERE id = ?',
+      [tokenHash]
+    );
+
+    if (!row || row.used_at || row.expires_at <= nowIso) {
+      res.status(400).json({ error: 'Este enlace ya expiró o fue utilizado. Solicita uno nuevo.' });
+      return;
+    }
+
+    const newHash = bcrypt.hashSync(newPassword, 12);
+    const adminId = Number(row.admin_id);
+    await db.withTransaction(async (tx) => {
+      await tx.execute('UPDATE admins SET password_hash = ?, must_change_password = 0 WHERE id = ?', [
+        newHash,
+        adminId,
+      ]);
+      await tx.execute('UPDATE password_reset_tokens SET used_at = ? WHERE id = ?', [
+        nowIso,
+        tokenHash,
+      ]);
+      await tx.execute('DELETE FROM sessions WHERE admin_id = ?', [adminId]);
+    });
 
     res.json({ ok: true });
   } catch (err) {

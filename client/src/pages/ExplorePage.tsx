@@ -43,12 +43,21 @@ export function ExplorePage() {
   const [raffles, setRaffles] = useState<PublicRaffleSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   useEffect(() => {
     let active = true;
-    apiFetch<{ raffles: PublicRaffleSummary[] }>('/api/public/raffles')
+    setLoading(true);
+    apiFetch<{
+      raffles: PublicRaffleSummary[];
+      pagination?: { page: number; totalPages: number };
+    }>(`/api/public/raffles?page=${page}&limit=9`)
       .then((res) => {
-        if (active) setRaffles(res.raffles);
+        if (active) {
+          setRaffles(res.raffles);
+          setTotalPages(res.pagination?.totalPages ?? 1);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'No se pudieron cargar las rifas.');
@@ -59,7 +68,7 @@ export function ExplorePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [page]);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -221,6 +230,30 @@ export function ExplorePage() {
                 </Link>
               );
             })}
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div className="mt-8 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 px-4 py-2 text-sm font-bold text-slate-700"
+            >
+              Anterior
+            </button>
+            <span className="text-sm font-semibold text-slate-600">
+              Página {page} de {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 px-4 py-2 text-sm font-bold text-slate-700"
+            >
+              Siguiente
+            </button>
           </div>
         )}
       </main>

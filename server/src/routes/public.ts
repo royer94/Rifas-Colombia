@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db/connection.js';
+import { parseExtraPrizes, recordAuditLog } from '../services/audit.js';
 import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../services/expiration.js';
 import {
   calculateTotalCop,
@@ -8,6 +9,7 @@ import {
   isValidTicketNumberForBoard,
   normalizePhone,
   normalizeText,
+  validatePrizeImage,
 } from '../utils/validation.js';
 
 export const publicRouter = Router();
@@ -33,6 +35,7 @@ interface PublicRaffleRow {
   release_hours: number;
   status: 'draft' | 'active' | 'closed';
   winning_number: string | null;
+  extra_prizes?: string | null;
 }
 
 class ConflictError extends Error {
@@ -54,10 +57,22 @@ function isUniqueConstraintError(err: unknown): boolean {
   return false;
 }
 
-publicRouter.get('/raffles', async (_req, res, next) => {
+publicRouter.get('/raffles', async (req, res, next) => {
   try {
     const db = getDb();
     await releaseExpiredNumbers(db);
+
+    const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
+    const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
+    const limit = Math.min(48, Math.max(1, Number.parseInt(String(req.query.limit ?? '12'), 10) || 12));
+
+    const totalRow = await db.queryOne<{ total: number | string }>(
+      "SELECT COUNT(*) AS total FROM raffles WHERE status IN ('active', 'closed')"
+    );
+    const total = Number(totalRow?.total ?? 0);
+
+    const limitSql = hasPagination ? ' LIMIT ? OFFSET ?' : '';
+    const queryParams = hasPagination ? [limit, (page - 1) * limit] : [];
 
     const rows = await db.query<{
       id: number;
@@ -77,13 +92,14 @@ publicRouter.get('/raffles', async (_req, res, next) => {
       combo_price_cop: number | null;
       status: 'active' | 'closed';
       winning_number: string | null;
+      extra_prizes: string | null;
       pending_count: number | string;
       paid_count: number | string;
     }>(
       `SELECT r.id, r.slug, r.name, r.description, r.draw_date, r.prize_text, r.prize_image,
               r.organizer_name, r.organizer_phone, MAX(a.display_name) AS admin_display_name,
               r.lottery_name, r.ticket_price_cop, r.board_size, r.combo_count, r.combo_price_cop,
-              r.status, r.winning_number,
+              r.status, r.winning_number, r.extra_prizes,
               SUM(CASE WHEN rn.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
               SUM(CASE WHEN rn.status = 'paid' THEN 1 ELSE 0 END) AS paid_count
        FROM raffles r
@@ -91,8 +107,11 @@ publicRouter.get('/raffles', async (_req, res, next) => {
        LEFT JOIN raffle_numbers rn ON rn.raffle_id = r.id
        WHERE r.status IN ('active', 'closed')
        GROUP BY r.id
-       ORDER BY CASE WHEN r.status = 'active' THEN 0 ELSE 1 END, r.draw_date ASC, r.id DESC`
+       ORDER BY CASE WHEN r.status = 'active' THEN 0 ELSE 1 END, r.draw_date ASC, r.id DESC${limitSql}`,
+      queryParams
     );
+
+    const totalPages = hasPagination ? Math.max(1, Math.ceil(total / limit)) : 1;
 
     res.json({
       raffles: rows.map((r) => {
@@ -116,6 +135,7 @@ publicRouter.get('/raffles', async (_req, res, next) => {
           comboPriceCop: r.combo_price_cop !== null ? Number(r.combo_price_cop) : null,
           status: r.status,
           winningNumber: r.winning_number,
+          extraPrizes: parseExtraPrizes(r.extra_prizes),
           counts: {
             available: Math.max(0, boardSize - pending - paid),
             pending,
@@ -123,6 +143,12 @@ publicRouter.get('/raffles', async (_req, res, next) => {
           },
         };
       }),
+      pagination: {
+        page: hasPagination ? page : 1,
+        limit: hasPagination ? limit : total || 12,
+        total,
+        totalPages,
+      },
     });
   } catch (err) {
     next(err);
@@ -172,7 +198,7 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
       `SELECT r.id, r.admin_id, r.slug, r.name, r.description, r.draw_date, r.prize_text, r.prize_image,
               r.organizer_name, r.organizer_phone, a.display_name AS admin_display_name,
               r.lottery_name, r.ticket_price_cop, r.board_size, r.combo_count, r.combo_price_cop,
-              r.payment_instructions, r.release_hours, r.status, r.winning_number
+              r.payment_instructions, r.release_hours, r.status, r.winning_number, r.extra_prizes
        FROM raffles r
        JOIN admins a ON a.id = r.admin_id
        WHERE r.slug = ? AND r.status != 'draft'`,
@@ -187,6 +213,22 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
     const raffleId = Number(raffle.id);
     const boardSize = Number(raffle.board_size ?? 100);
     await releaseExpiredNumbers(db, raffleId);
+
+    if (req.query.poll !== '1') {
+      await db.execute('UPDATE raffles SET views_count = views_count + 1 WHERE id = ?', [raffleId]);
+    }
+
+    const sellerCodeParam = normalizeText(req.query.v, 30).toUpperCase();
+    let activeSeller: { code: string; name: string } | null = null;
+    if (sellerCodeParam) {
+      const sellerRow = await db.queryOne<{ code: string; name: string }>(
+        'SELECT code, name FROM raffle_sellers WHERE raffle_id = ? AND upper(code) = ?',
+        [raffleId, sellerCodeParam]
+      );
+      if (sellerRow) {
+        activeSeller = { code: sellerRow.code, name: sellerRow.name };
+      }
+    }
 
     const takenRows = await db.query<{ number: string; status: 'pending' | 'paid' }>(
       'SELECT number, status FROM raffle_numbers WHERE raffle_id = ?',
@@ -254,9 +296,11 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
         releaseHours: Number(raffle.release_hours),
         status: raffle.status,
         winningNumber: raffle.winning_number,
+        extraPrizes: parseExtraPrizes(raffle.extra_prizes),
         winnerName,
         winnerStatus,
       },
+      seller: activeSeller,
       numbers,
       counts: {
         available: Math.max(0, boardSize - pendingCount - paidCount),
@@ -317,9 +361,10 @@ publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
       reserved_at: string;
       expires_at: string | null;
       paid_at: string | null;
+      payment_proof: string | null;
       full_name: string;
     }>(
-      `SELECT rn.number, rn.status, rn.reserved_at, rn.expires_at, rn.paid_at, b.full_name
+      `SELECT rn.number, rn.status, rn.reserved_at, rn.expires_at, rn.paid_at, rn.payment_proof, b.full_name
        FROM raffle_numbers rn
        JOIN buyers b ON b.id = rn.buyer_id
        WHERE rn.raffle_id = ? AND b.phone IN (${phonePlaceholders})
@@ -345,9 +390,94 @@ publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
         reservedAt: r.reserved_at,
         expiresAt: r.expires_at,
         paidAt: r.paid_at,
+        hasProof: Boolean(r.payment_proof),
       })),
       totalCop: calculateTotalCop(rows.length, ticketPriceCop, comboCount, comboPriceCop),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+publicRouter.post('/raffles/:slug/proof', async (req, res, next) => {
+  try {
+    const slug = normalizeText(req.params.slug, 80).toLowerCase();
+    const phone = normalizePhone(req.body?.phone);
+    const requestedNumbers: string[] = Array.isArray(req.body?.numbers)
+      ? req.body.numbers.filter((n: unknown): n is string => typeof n === 'string')
+      : [];
+
+    if (!slug) {
+      res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (!phone) {
+      res.status(400).json({ error: 'Ingresa el celular o WhatsApp con el que apartaste.' });
+      return;
+    }
+
+    const proofCheck = validatePrizeImage(req.body?.paymentProof);
+    if (!proofCheck.ok) {
+      res.status(400).json({ error: proofCheck.error });
+      return;
+    }
+    if (!proofCheck.value) {
+      res.status(400).json({ error: 'Adjunta una imagen del comprobante de pago.' });
+      return;
+    }
+
+    const db = getDb();
+    const raffle = await db.queryOne<{ id: number; status: string }>(
+      "SELECT id, status FROM raffles WHERE slug = ? AND status != 'draft'",
+      [slug]
+    );
+    if (!raffle) {
+      res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+
+    const raffleId = Number(raffle.id);
+    await releaseExpiredNumbers(db, raffleId);
+
+    const phoneVariants = getPhoneLookupVariants(phone);
+    const phonePlaceholders = phoneVariants.map(() => '?').join(',');
+    const rows = await db.query<{ id: number; number: string; full_name: string }>(
+      `SELECT rn.id, rn.number, b.full_name
+       FROM raffle_numbers rn
+       JOIN buyers b ON b.id = rn.buyer_id
+       WHERE rn.raffle_id = ? AND rn.status = 'pending' AND b.phone IN (${phonePlaceholders})
+       ORDER BY rn.number ASC`,
+      [raffleId, ...phoneVariants]
+    );
+
+    const targetRows =
+      requestedNumbers.length > 0
+        ? rows.filter((r) => requestedNumbers.includes(r.number))
+        : rows;
+
+    if (targetRows.length === 0) {
+      res.status(404).json({
+        error: 'No encontramos números pendientes de pago asociados a ese celular.',
+      });
+      return;
+    }
+
+    const ids = targetRows.map((r) => Number(r.id));
+    const idPlaceholders = ids.map(() => '?').join(',');
+    await db.execute(
+      `UPDATE raffle_numbers SET payment_proof = ? WHERE id IN (${idPlaceholders})`,
+      [proofCheck.value, ...ids]
+    );
+
+    const updatedNumbers = targetRows.map((r) => r.number);
+    await recordAuditLog(db, {
+      raffleId,
+      actorName: targetRows[0].full_name,
+      action: 'proof',
+      details: `Adjuntó comprobante de pago para ${updatedNumbers.join(', ')}.`,
+    });
+
+    res.json({ ok: true, updatedNumbers });
   } catch (err) {
     next(err);
   }
@@ -359,9 +489,16 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
   const fullName = normalizeText(req.body?.fullName, 100);
   const phone = normalizePhone(req.body?.phone);
   const address = normalizeText(req.body?.address, 200);
+  const sellerCode = normalizeText(req.body?.sellerCode, 30).toUpperCase();
+  const proofCheck = validatePrizeImage(req.body?.paymentProof);
 
   if (!slug) {
     res.status(404).json({ error: 'Rifa no encontrada.' });
+    return;
+  }
+
+  if (!proofCheck.ok) {
+    res.status(400).json({ error: proofCheck.error });
     return;
   }
 
@@ -455,6 +592,19 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
         throw new ConflictError(msg, takenList);
       }
 
+      let sellerId: number | null = null;
+      let sellerName: string | null = null;
+      if (sellerCode) {
+        const sellerRow = await tx.queryOne<{ id: number; name: string }>(
+          'SELECT id, name FROM raffle_sellers WHERE raffle_id = ? AND upper(code) = ?',
+          [raffleId, sellerCode]
+        );
+        if (sellerRow) {
+          sellerId = Number(sellerRow.id);
+          sellerName = sellerRow.name;
+        }
+      }
+
       const buyerId = await tx.insertReturningId(
         `INSERT INTO buyers (raffle_id, full_name, phone, address, created_at)
          VALUES (?, ?, ?, ?, ?)`,
@@ -464,11 +614,20 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
       const expiresAtIso = new Date(now.getTime() + releaseHours * 60 * 60 * 1000).toISOString();
       for (const num of uniqueNumbers) {
         await tx.execute(
-          `INSERT INTO raffle_numbers (raffle_id, number, buyer_id, status, payment_method, reserved_at, expires_at, paid_at)
-           VALUES (?, ?, ?, 'pending', '', ?, ?, NULL)`,
-          [raffleId, num, buyerId, nowIso, expiresAtIso]
+          `INSERT INTO raffle_numbers (raffle_id, number, buyer_id, status, payment_method, payment_proof, seller_id, reserved_at, expires_at, paid_at)
+           VALUES (?, ?, ?, 'pending', '', ?, ?, ?, ?, NULL)`,
+          [raffleId, num, buyerId, proofCheck.value, sellerId, nowIso, expiresAtIso]
         );
       }
+
+      const sellerSuffix = sellerName ? ` (vendedor: ${sellerName})` : '';
+      const proofSuffix = proofCheck.value ? ' con comprobante adjunto' : '';
+      await recordAuditLog(tx, {
+        raffleId,
+        actorName: fullName,
+        action: 'reserve',
+        details: `Apartó ${uniqueNumbers.join(', ')}${proofSuffix}${sellerSuffix}.`,
+      });
 
       let resolvedOrganizerName = (raffle.organizer_name || '').trim();
       if (!resolvedOrganizerName) {
@@ -503,6 +662,8 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
           paymentInstructions: raffle.payment_instructions,
           buyerName: fullName,
           buyerPhone: phone,
+          hasProof: Boolean(proofCheck.value),
+          sellerName,
         },
       };
     });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Calendar,
@@ -9,17 +9,20 @@ import {
   Copy,
   Download,
   Gift,
+  ImagePlus,
   MessageCircle,
   RefreshCw,
   Search,
   Share2,
   Sparkles,
   Ticket,
+  Trash2,
   Trophy,
   UserCheck,
   X,
 } from 'lucide-react';
 import { GridNumberItem, NumberGrid, NumberLegend } from '../components/NumberGrid';
+import { ExtraPrizeItem } from '../components/RaffleFormModal';
 import { SiteFooter } from '../components/SiteFooter';
 import { ApiError, apiFetch } from '../utils/api';
 import {
@@ -27,6 +30,7 @@ import {
   buildWhatsAppDirectUrl,
   buildWhatsAppShareUrl,
   calculateTotalCop,
+  compressPrizeImageFile,
   formatCop,
   formatDateCo,
   formatDateTimeCo,
@@ -55,9 +59,11 @@ interface PublicRaffleResponse {
     releaseHours: number;
     status: 'active' | 'closed';
     winningNumber: string | null;
+    extraPrizes?: ExtraPrizeItem[];
     winnerName: string | null;
     winnerStatus: 'paid' | 'pending' | 'unclaimed' | null;
   };
+  seller?: { code: string; name: string } | null;
   numbers: GridNumberItem[];
   counts: {
     available: number;
@@ -87,6 +93,8 @@ interface ReservationConfirmation {
 
 export function PublicRafflePage() {
   const { slug } = useParams<{ slug: string }>();
+  const [searchParams] = useSearchParams();
+  const sellerCode = (searchParams.get('v') ?? '').trim().toUpperCase();
   const [data, setData] = useState<PublicRaffleResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -96,6 +104,8 @@ export function PublicRafflePage() {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [paymentProof, setPaymentProof] = useState('');
+  const [proofBusy, setProofBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -107,11 +117,13 @@ export function PublicRafflePage() {
   const [lookupPhone, setLookupPhone] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupError, setLookupError] = useState('');
+  const [lookupProofMsg, setLookupProofMsg] = useState('');
+  const [lookupProofBusy, setLookupProofBusy] = useState(false);
   const [lookupResult, setLookupResult] = useState<{
     found: boolean;
     buyerName: string;
     totalCop: number;
-    tickets: Array<{ number: string; status: 'pending' | 'paid' }>;
+    tickets: Array<{ number: string; status: 'pending' | 'paid'; hasProof?: boolean }>;
   } | null>(null);
 
   const selectedRef = useRef<string[]>([]);
@@ -124,7 +136,13 @@ export function PublicRafflePage() {
       if (!slug) return;
       if (!silent) setLoading(true);
       try {
-        const res = await apiFetch<PublicRaffleResponse>(`/api/public/raffles/${slug}`);
+        const params = new URLSearchParams();
+        if (silent) params.set('poll', '1');
+        if (sellerCode) params.set('v', sellerCode);
+        const qs = params.toString();
+        const res = await apiFetch<PublicRaffleResponse>(
+          `/api/public/raffles/${slug}${qs ? `?${qs}` : ''}`
+        );
         setData(res);
         setError('');
 
@@ -149,7 +167,7 @@ export function PublicRafflePage() {
         if (!silent) setLoading(false);
       }
     },
-    [slug]
+    [slug, sellerCode]
   );
 
   useEffect(() => {
@@ -258,6 +276,8 @@ export function PublicRafflePage() {
             fullName: cleanName,
             phone: cleanPhone,
             address: address.trim(),
+            paymentProof: paymentProof || undefined,
+            sellerCode: sellerCode || undefined,
           }),
         }
       );
@@ -268,6 +288,7 @@ export function PublicRafflePage() {
       setFullName('');
       setPhone('');
       setAddress('');
+      setPaymentProof('');
       await fetchBoard(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -511,6 +532,39 @@ export function PublicRafflePage() {
                   <span>Contactar por WhatsApp</span>
                 </a>
               )}
+            </div>
+          )}
+
+          {data.seller && (
+            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-indigo-900">
+              Vendedor asignado: <strong>{data.seller.name}</strong> ({data.seller.code})
+            </div>
+          )}
+
+          {raffle.extraPrizes && raffle.extraPrizes.length > 0 && (
+            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-amber-900 flex items-center gap-1.5">
+                <Trophy className="w-3.5 h-3.5 text-amber-600" />
+                <span>Premios adicionales / secos</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {raffle.extraPrizes.map((ep) => (
+                  <div
+                    key={ep.id}
+                    className="rounded-xl bg-white border border-amber-200/80 px-3 py-2 text-xs flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900">{ep.title}</p>
+                      <p className="text-slate-500">Sorteo: {formatDateCo(ep.drawDate)}</p>
+                    </div>
+                    {ep.winningNumber && (
+                      <span className="rounded-lg bg-amber-400 text-amber-950 font-extrabold px-2 py-1">
+                        #{ep.winningNumber}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </section>
@@ -858,6 +912,57 @@ export function PublicRafflePage() {
                 />
               </div>
 
+              <div>
+                <label className="block text-sm font-bold text-slate-800 mb-1">
+                  Comprobante de pago <span className="text-slate-400 font-normal">(opcional, si ya pagaste)</span>
+                </label>
+                {paymentProof ? (
+                  <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+                    <img
+                      src={paymentProof}
+                      alt="Comprobante adjunto"
+                      className="w-14 h-14 rounded-lg object-cover border border-emerald-300"
+                    />
+                    <div className="flex-1 text-xs text-emerald-950 font-semibold">
+                      Comprobante listo para enviar con tu apartado.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentProof('')}
+                      className="p-2 rounded-lg text-rose-700 hover:bg-rose-100"
+                      title="Quitar comprobante"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="cursor-pointer flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 px-3 py-2.5 text-xs font-semibold text-slate-600">
+                    <ImagePlus className="w-4 h-4 text-indigo-600" />
+                    <span>{proofBusy ? 'Optimizando...' : 'Adjuntar captura de transferencia'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={proofBusy}
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setProofBusy(true);
+                        setFormError('');
+                        try {
+                          setPaymentProof(await compressPrizeImageFile(file));
+                        } catch (err) {
+                          setFormError(err instanceof Error ? err.message : 'Error con la imagen.');
+                        } finally {
+                          setProofBusy(false);
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+
               <p className="text-[11px] sm:text-xs text-slate-500 leading-relaxed">
                 Al confirmar aceptas nuestras{' '}
                 <Link
@@ -1002,6 +1107,56 @@ export function PublicRafflePage() {
                   <Download className="w-4 h-4" />
                   <span>Descargar boleta (PNG)</span>
                 </button>
+
+                {lookupResult.tickets.some((t) => t.status === 'pending') && (
+                  <div className="pt-2 border-t border-indigo-200/80 space-y-2">
+                    <label className="cursor-pointer w-full inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-bold py-2.5 px-3 text-xs">
+                      <ImagePlus className="w-4 h-4" />
+                      <span>
+                        {lookupProofBusy
+                          ? 'Subiendo comprobante...'
+                          : 'Subir comprobante de pago en la app'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={lookupProofBusy}
+                        className="sr-only"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file || !slug) return;
+                          const cleanPhone = normalizeColombianPhone(lookupPhone);
+                          if (!cleanPhone) return;
+                          setLookupProofBusy(true);
+                          setLookupProofMsg('');
+                          try {
+                            const compressed = await compressPrizeImageFile(file);
+                            await apiFetch(`/api/public/raffles/${slug}/proof`, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                phone: cleanPhone,
+                                paymentProof: compressed,
+                              }),
+                            });
+                            setLookupProofMsg('¡Comprobante guardado! El organizador ya puede verlo.');
+                          } catch (err) {
+                            setLookupProofMsg(
+                              err instanceof Error ? err.message : 'No se pudo subir el comprobante.'
+                            );
+                          } finally {
+                            setLookupProofBusy(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    {lookupProofMsg && (
+                      <p className="text-xs font-semibold text-emerald-800 text-center">
+                        {lookupProofMsg}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

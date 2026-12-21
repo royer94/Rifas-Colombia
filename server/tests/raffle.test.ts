@@ -519,4 +519,119 @@ describe('Flujo completo de Rifas Colombia', () => {
       ['500']
     );
   });
+
+  it('soporta paginación, correo de recuperación, comprobantes, vendedores, premios extra y auditoría', async () => {
+    // 1. Correo de recuperación y fallback cuando no hay RESEND_API_KEY
+    const saveEmail = await request('/api/admin/auth/email', {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: JSON.stringify({ email: 'admin@rifas.test' }),
+    });
+    assert.equal(saveEmail.status, 200);
+    assert.equal(saveEmail.json.email, 'admin@rifas.test');
+
+    const forgotEmail = await request('/api/admin/auth/forgot-email', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'admin@rifas.test' }),
+    });
+    assert.equal(forgotEmail.status, 503);
+
+    // 2. Paginación en /api/public/raffles y /api/admin/raffles
+    const pubPage = await request('/api/public/raffles?page=1&limit=1');
+    assert.equal(pubPage.status, 200);
+    assert.equal(pubPage.json.raffles.length, 1);
+    assert.ok(pubPage.json.pagination.total >= 2);
+    assert.ok(pubPage.json.pagination.totalPages >= 2);
+
+    const adminPage = await request('/api/admin/raffles?page=1&limit=1', { cookie: secondAdminCookie });
+    assert.equal(adminPage.status, 200);
+    assert.equal(adminPage.json.raffles.length, 1);
+    assert.equal(adminPage.json.pagination.total, 2);
+
+    // 3. Crear rifa con premios adicionales, vendedor, comprobante, visitas y auditoría
+    const createExtra = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 'Rifa Completa Pro',
+        slug: 'rifa-completa-pro',
+        drawDate: '2026-12-30',
+        prizeText: 'Moto + Secos',
+        organizerName: 'Roman',
+        organizerPhone: '3001112233',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 15000,
+        paymentInstructions: 'Nequi 3001112233',
+        releaseHours: 24,
+        status: 'active',
+        extraPrizes: [{ id: 'seco-1', title: 'Bono $200.000', drawDate: '2026-12-24', winningNumber: null }],
+      }),
+    });
+    assert.equal(createExtra.status, 201);
+    const proRaffleId = createExtra.json.raffle.id;
+    assert.equal(createExtra.json.raffle.extraPrizes.length, 1);
+
+    // Agregar vendedor
+    const addSeller = await request(`/api/admin/raffles/${proRaffleId}/sellers`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 'Laura Ventas',
+        code: 'LAURA10',
+        phone: '3009998877',
+        commissionPct: 10,
+      }),
+    });
+    assert.equal(addSeller.status, 201);
+
+    // Visita pública con ?v=LAURA10 (incrementa views_count; ?poll=1 no incrementa)
+    const view1 = await request('/api/public/raffles/rifa-completa-pro?v=LAURA10');
+    assert.equal(view1.status, 200);
+    assert.equal(view1.json.seller.code, 'LAURA10');
+    const viewPoll = await request('/api/public/raffles/rifa-completa-pro?poll=1');
+    assert.equal(viewPoll.status, 200);
+
+    // Reservar con sellerCode y luego subir comprobante
+    const resSeller = await request('/api/public/raffles/rifa-completa-pro/reserve', {
+      method: 'POST',
+      body: JSON.stringify({
+        numbers: ['12', '13'],
+        fullName: 'Carlos Vendedor',
+        phone: '3104445566',
+        sellerCode: 'LAURA10',
+      }),
+    });
+    assert.equal(resSeller.status, 201);
+    assert.equal(resSeller.json.reservation.sellerName, 'Laura Ventas');
+
+    const samplePng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const proofRes = await request('/api/public/raffles/rifa-completa-pro/proof', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone: '3104445566',
+        paymentProof: samplePng,
+      }),
+    });
+    assert.equal(proofRes.status, 200);
+    assert.deepEqual(proofRes.json.updatedNumbers, ['12', '13']);
+
+    // Registrar ganador de premio adicional (no cierra la rifa)
+    const extraWin = await request(`/api/admin/raffles/${proRaffleId}/winner`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ winningNumber: '12', prizeId: 'seco-1' }),
+    });
+    assert.equal(extraWin.status, 200);
+
+    // Verificar detalle admin: viewsCount === 1, comprobante, vendedor, premio extra y auditLogs
+    const detail = await request(`/api/admin/raffles/${proRaffleId}`, { cookie: adminCookie });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.json.raffle.viewsCount, 1);
+    assert.equal(detail.json.raffle.status, 'active');
+    assert.equal(detail.json.raffle.extraPrizes[0].winningNumber, '12');
+    assert.equal(detail.json.sellers[0].pendingCount, 2);
+    assert.equal(detail.json.participants[0].proofImages.length, 1);
+    assert.ok(detail.json.auditLogs.length >= 4);
+  });
 });

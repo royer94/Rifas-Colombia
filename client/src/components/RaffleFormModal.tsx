@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ImagePlus, Trash2, X } from 'lucide-react';
+import { ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { ApiError, apiFetch } from '../utils/api';
 import {
   COLOMBIAN_LOTTERIES,
@@ -8,6 +8,13 @@ import {
   formatCop,
   normalizeColombianPhone,
 } from '../utils/format';
+
+export interface ExtraPrizeItem {
+  id: string;
+  title: string;
+  drawDate: string;
+  winningNumber: string | null;
+}
 
 export interface AdminRaffleFormInitial {
   id?: number;
@@ -27,6 +34,7 @@ export interface AdminRaffleFormInitial {
   paymentInstructions: string;
   releaseHours: number;
   status: 'draft' | 'active' | 'closed';
+  extraPrizes?: ExtraPrizeItem[];
 }
 
 interface RaffleFormModalProps {
@@ -105,6 +113,7 @@ export function RaffleFormModal({
   const [status, setStatus] = useState<'draft' | 'active' | 'closed'>(
     initial?.status ?? 'active'
   );
+  const [extraPrizes, setExtraPrizes] = useState<ExtraPrizeItem[]>(initial?.extraPrizes ?? []);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -192,6 +201,14 @@ export function RaffleFormModal({
         paymentInstructions: paymentInstructions.trim(),
         releaseHours: hours,
         status,
+        extraPrizes: extraPrizes
+          .filter((p) => p.title.trim().length >= 2)
+          .map((p) => ({
+            id: p.id,
+            title: p.title.trim(),
+            drawDate: p.drawDate,
+            winningNumber: p.winningNumber,
+          })),
       };
 
       const res = await apiFetch<{ raffle: { id: number } }>(
@@ -560,6 +577,70 @@ export function RaffleFormModal({
                 <option value="draft">Borrador (solo visible para ti)</option>
                 <option value="closed">Cerrada (no recibe más apartados)</option>
               </select>
+            </div>
+
+            <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-slate-800">
+                    Premios adicionales / secos <span className="text-slate-400 font-normal">(opcional)</span>
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Ej: sorteo anticipado o premio seco antes del premio mayor.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExtraPrizes((prev) => [
+                      ...prev,
+                      {
+                        id: `extra-${Date.now()}-${prev.length + 1}`,
+                        title: '',
+                        drawDate,
+                        winningNumber: null,
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Agregar premio</span>
+                </button>
+              </div>
+              {extraPrizes.map((ep, idx) => (
+                <div key={ep.id} className="grid grid-cols-1 sm:grid-cols-[1fr_150px_auto] gap-2 items-center">
+                  <input
+                    type="text"
+                    value={ep.title}
+                    onChange={(e) =>
+                      setExtraPrizes((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item))
+                      )
+                    }
+                    placeholder="Ej: Premio anticipado $200.000"
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="date"
+                    value={ep.drawDate}
+                    onChange={(e) =>
+                      setExtraPrizes((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, drawDate: e.target.value } : item))
+                      )
+                    }
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setExtraPrizes((prev) => prev.filter((_, i) => i !== idx))}
+                    className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 p-2 text-rose-700"
+                    title="Quitar premio"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
             </div>
 
             <div className="sm:col-span-2">

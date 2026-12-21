@@ -49,6 +49,8 @@ export function AdminDashboardPage({
   const [raffles, setRaffles] = useState<AdminRaffleItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   const [showRaffleModal, setShowRaffleModal] = useState(false);
   const [editingRaffle, setEditingRaffle] = useState<AdminRaffleItem | null>(null);
@@ -59,19 +61,26 @@ export function AdminDashboardPage({
   const [newPassword, setNewPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState(admin.email ?? '');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [emailMsg, setEmailMsg] = useState('');
 
   const fetchRaffles = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiFetch<{ raffles: AdminRaffleItem[] }>('/api/admin/raffles');
+      const res = await apiFetch<{
+        raffles: AdminRaffleItem[];
+        pagination?: { page: number; totalPages: number };
+      }>(`/api/admin/raffles?page=${page}&limit=9`);
       setRaffles(res.raffles);
+      setTotalPages(res.pagination?.totalPages ?? 1);
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudieron cargar tus rifas.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     fetchRaffles();
@@ -428,6 +437,30 @@ export function AdminDashboardPage({
             })}
           </div>
         )}
+
+        {totalPages > 1 && (
+          <div className="mt-8 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 px-4 py-2 text-sm font-bold text-slate-700"
+            >
+              Anterior
+            </button>
+            <span className="text-sm font-semibold text-slate-600">
+              Página {page} de {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 px-4 py-2 text-sm font-bold text-slate-700"
+            >
+              Siguiente
+            </button>
+          </div>
+        )}
       </main>
 
       <SiteFooter className="max-w-6xl mx-auto px-4 pt-8" />
@@ -497,6 +530,47 @@ export function AdminDashboardPage({
                 {passwordSaving ? 'Actualizando...' : 'Guardar nueva contraseña'}
               </button>
             </form>
+
+            <div className="mt-5 pt-4 border-t border-slate-100 space-y-2">
+              <label className="block text-sm font-bold text-slate-800">
+                Correo de recuperación
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={recoveryEmail}
+                  onChange={(e) => setRecoveryEmail(e.target.value)}
+                  placeholder="tu@correo.com"
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={emailSaving}
+                  onClick={async () => {
+                    setEmailMsg('');
+                    setEmailSaving(true);
+                    try {
+                      const res = await apiFetch<{ email: string }>('/api/admin/auth/email', {
+                        method: 'PUT',
+                        body: JSON.stringify({ email: recoveryEmail.trim() }),
+                      });
+                      onAdminUpdated({ ...admin, email: res.email });
+                      setEmailMsg('Correo guardado.');
+                    } catch (err) {
+                      setEmailMsg(
+                        err instanceof ApiError ? err.message : 'No se pudo guardar el correo.'
+                      );
+                    } finally {
+                      setEmailSaving(false);
+                    }
+                  }}
+                  className="rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 px-3 py-2 text-xs font-bold text-slate-800"
+                >
+                  {emailSaving ? '...' : 'Guardar'}
+                </button>
+              </div>
+              {emailMsg && <p className="text-xs font-semibold text-indigo-700">{emailMsg}</p>}
+            </div>
           </div>
         </div>
       )}
