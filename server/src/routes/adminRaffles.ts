@@ -306,7 +306,16 @@ adminRafflesRouter.post('/', async (req, res, next) => {
       const currentCount = Number(countRow?.total ?? 0);
       if (currentCount >= req.admin!.maxRaffles) {
         res.status(403).json({
-          error: `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s). Mejora a Plan Pro o solicita más cupos al administrador.`,
+          error: [
+            `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s). Mejora a Plan Pro y obtén todos estos beneficios:`,
+            '• Rifas ilimitadas activas al mismo tiempo',
+            '• Tableros de 50, 100 y 1.000 números',
+            '• Promociones en combo (ej: 3 números por $25.000)',
+            '• Premios adicionales / sorteos anticipados (secos)',
+            '• Vendedores y aliados con enlaces propios y cálculo automático de comisiones',
+            '• Comprobantes de pago dentro de la app',
+            '• Métricas de visitas, historial de actividad (auditoría) y exportación a CSV',
+          ].join('\n'),
         });
         return;
       }

@@ -252,7 +252,7 @@ export function RaffleFormModal({
           {error && (
             <div
               role="alert"
-              className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-sm font-semibold text-rose-800"
+              className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-sm font-semibold text-rose-800 whitespace-pre-line leading-relaxed"
             >
               {error}
             </div>
