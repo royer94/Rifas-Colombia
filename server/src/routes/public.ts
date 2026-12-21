@@ -4,6 +4,7 @@ import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../service
 import {
   calculateTotalCop,
   formatBoardNumber,
+  getPhoneLookupVariants,
   isValidTicketNumberForBoard,
   normalizePhone,
   normalizeText,
@@ -280,7 +281,8 @@ publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
     }
     if (!phone) {
       res.status(400).json({
-        error: 'Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).',
+        error:
+          'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo de tu país).',
       });
       return;
     }
@@ -307,6 +309,8 @@ publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
     const raffleId = Number(raffle.id);
     await releaseExpiredNumbers(db, raffleId);
 
+    const phoneVariants = getPhoneLookupVariants(phone);
+    const phonePlaceholders = phoneVariants.map(() => '?').join(',');
     const rows = await db.query<{
       number: string;
       status: 'pending' | 'paid';
@@ -318,9 +322,9 @@ publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
       `SELECT rn.number, rn.status, rn.reserved_at, rn.expires_at, rn.paid_at, b.full_name
        FROM raffle_numbers rn
        JOIN buyers b ON b.id = rn.buyer_id
-       WHERE rn.raffle_id = ? AND b.phone = ?
+       WHERE rn.raffle_id = ? AND b.phone IN (${phonePlaceholders})
        ORDER BY rn.number ASC`,
-      [raffleId, phone]
+      [raffleId, ...phoneVariants]
     );
 
     if (rows.length === 0) {
@@ -369,7 +373,7 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
   if (!phone) {
     res.status(400).json({
       error:
-        'Ingresa un número celular o WhatsApp colombiano válido de 10 dígitos (ej: 3001234567).',
+        'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo de tu país).',
     });
     return;
   }

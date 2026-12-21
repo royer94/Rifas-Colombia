@@ -81,14 +81,33 @@ export function escapeHtml(value: string): string {
 
 export function normalizePhone(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const digits = value.replace(/\D/g, '');
-  // Permitir +57 o 57 delante si el usuario pegó su número con indicativo
-  const clean = digits.length === 12 && digits.startsWith('57') ? digits.slice(2) : digits;
-  // Celular colombiano válido: 10 dígitos y empieza en 3
-  if (!/^3\d{9}$/.test(clean)) {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const hadPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (!digits) return null;
+  if (!hadPlus && digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  // Celular colombiano local de 10 dígitos sin indicativo (3XXXXXXXXX)
+  if (!hadPlus && digits.length === 10 && digits.startsWith('3')) {
+    return `+57${digits}`;
+  }
+  // Estándar internacional E.164: entre 8 y 15 dígitos iniciando entre 1 y 9
+  if (!/^[1-9]\d{7,14}$/.test(digits)) {
     return null;
   }
-  return clean;
+  return `+${digits}`;
+}
+
+export function getPhoneLookupVariants(normalizedE164: string): string[] {
+  const variants = [normalizedE164];
+  if (normalizedE164.startsWith('+57') && normalizedE164.length === 13) {
+    variants.push(normalizedE164.slice(3));
+  } else if (normalizedE164.startsWith('+')) {
+    variants.push(normalizedE164.slice(1));
+  }
+  return variants;
 }
 
 export function isValidDateYmd(value: unknown): value is string {

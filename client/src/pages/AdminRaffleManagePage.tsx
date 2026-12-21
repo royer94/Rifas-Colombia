@@ -248,7 +248,9 @@ export function AdminRaffleManagePage() {
       return;
     }
     if (!cleanPhone) {
-      setActionError('Ingresa un celular colombiano válido de 10 dígitos.');
+      setActionError(
+        'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).'
+      );
       return;
     }
 
@@ -297,7 +299,9 @@ export function AdminRaffleManagePage() {
       return;
     }
     if (!cleanPhone) {
-      setManualError('Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).');
+      setManualError(
+        'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).'
+      );
       return;
     }
 
@@ -1027,7 +1031,7 @@ export function AdminRaffleManagePage() {
                   required
                   value={reassignPhone}
                   onChange={(e) => setReassignPhone(e.target.value)}
-                  placeholder="Celular 10 dígitos (ej: 3001234567) *"
+                  placeholder="Celular o WhatsApp (ej: 3001234567 o +1...) *"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
                 <input
@@ -1142,14 +1146,14 @@ export function AdminRaffleManagePage() {
 
               <div>
                 <label className="block text-sm font-bold text-slate-800 mb-1">
-                  Celular / WhatsApp (10 dígitos) <span className="text-rose-600">*</span>
+                  Celular / WhatsApp <span className="text-rose-600">*</span>
                 </label>
                 <input
                   type="tel"
                   required
                   value={manualPhone}
                   onChange={(e) => setManualPhone(e.target.value)}
-                  placeholder="Ej: 3001234567"
+                  placeholder="Ej: 3001234567 o +1 3055550199"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                 />
               </div>

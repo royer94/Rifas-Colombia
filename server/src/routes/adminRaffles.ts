@@ -114,7 +114,7 @@ function parseRafflePayload(body: Record<string, unknown>) {
   if (!organizerPhone) {
     return {
       error:
-        'Ingresa el WhatsApp del organizador (celular colombiano válido de 10 dígitos, ej: 3001234567).',
+        'Ingresa el WhatsApp del organizador (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).',
     };
   }
 
@@ -724,7 +724,8 @@ adminRafflesRouter.post('/:id/numbers/:number/reassign', async (req, res, next) 
     }
     if (!phone) {
       res.status(400).json({
-        error: 'Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).',
+        error:
+          'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).',
       });
       return;
     }
@@ -840,7 +841,8 @@ adminRafflesRouter.post('/:id/numbers/assign', async (req, res, next) => {
     }
     if (!phone) {
       res.status(400).json({
-        error: 'Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).',
+        error:
+          'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).',
       });
       return;
     }

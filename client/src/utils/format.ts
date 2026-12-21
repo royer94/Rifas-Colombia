@@ -118,14 +118,26 @@ export function formatDateTimeCo(iso: string): string {
 }
 
 export function normalizeColombianPhone(raw: string): string | null {
-  const digits = raw.replace(/\D/g, '');
-  const clean = digits.length === 12 && digits.startsWith('57') ? digits.slice(2) : digits;
-  return /^3\d{9}$/.test(clean) ? clean : null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const hadPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (!digits) return null;
+  if (!hadPlus && digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (!hadPlus && digits.length === 10 && digits.startsWith('3')) {
+    return `+57${digits}`;
+  }
+  if (!/^[1-9]\d{7,14}$/.test(digits)) {
+    return null;
+  }
+  return `+${digits}`;
 }
 
-export function buildWhatsAppDirectUrl(phone10: string, message: string): string {
-  const digits = phone10.replace(/\D/g, '');
-  const full = digits.length === 10 ? `57${digits}` : digits;
+export function buildWhatsAppDirectUrl(phone: string, message: string): string {
+  const digits = phone.replace(/\D/g, '');
+  const full = digits.length === 10 && digits.startsWith('3') ? `57${digits}` : digits;
   return `https://wa.me/${full}?text=${encodeURIComponent(message)}`;
 }
 

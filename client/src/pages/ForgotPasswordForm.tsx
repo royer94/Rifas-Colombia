@@ -21,7 +21,9 @@ export function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
     }
     const phone = normalizeColombianPhone(contactPhone);
     if (!phone) {
-      setError('Ingresa tu WhatsApp colombiano de 10 dígitos (ej: 3001234567).');
+      setError(
+        'Ingresa tu WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).'
+      );
       return;
     }
 
@@ -109,11 +111,11 @@ export function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
               </label>
               <input
                 type="tel"
-                inputMode="numeric"
+                inputMode="tel"
                 required
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
-                placeholder="Ej: 3001234567"
+                placeholder="Ej: 3001234567 o +1 3055550199"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <p className="mt-1 text-xs text-slate-500">

@@ -198,7 +198,9 @@ export function PublicRafflePage() {
     if (!slug) return;
     const cleanPhone = normalizeColombianPhone(lookupPhone);
     if (!cleanPhone) {
-      setLookupError('Ingresa un celular colombiano válido de 10 dígitos (ej: 3001234567).');
+      setLookupError(
+        'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).'
+      );
       return;
     }
     setLookupError('');
@@ -233,7 +235,9 @@ export function PublicRafflePage() {
       return;
     }
     if (!cleanPhone) {
-      setFormError('Ingresa un celular o WhatsApp colombiano válido de 10 dígitos (ej: 3001234567).');
+      setFormError(
+        'Ingresa un celular o WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo de tu país).'
+      );
       return;
     }
     if (selected.length === 0) {
@@ -825,19 +829,19 @@ export function PublicRafflePage() {
 
               <div>
                 <label className="block text-sm font-bold text-slate-800 mb-1">
-                  Celular o WhatsApp (10 dígitos) <span className="text-rose-600">*</span>
+                  Celular o WhatsApp <span className="text-rose-600">*</span>
                 </label>
                 <input
                   type="tel"
-                  inputMode="numeric"
+                  inputMode="tel"
                   required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Ej: 3001234567"
+                  placeholder="Ej: 3001234567 o +1 3055550199"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <p className="mt-1 text-xs text-slate-500">
-                  Formato colombiano de 10 dígitos iniciando en 3.
+                  En Colombia escribe tus 10 dígitos; desde otro país incluye el indicativo (ej: +1, +34, +52).
                 </p>
               </div>
 
@@ -917,15 +921,15 @@ export function PublicRafflePage() {
               )}
               <div>
                 <label className="block text-sm font-bold text-slate-800 mb-1">
-                  Celular o WhatsApp (10 dígitos)
+                  Celular o WhatsApp
                 </label>
                 <input
                   type="tel"
-                  inputMode="numeric"
+                  inputMode="tel"
                   required
                   value={lookupPhone}
                   onChange={(e) => setLookupPhone(e.target.value)}
-                  placeholder="Ej: 3001234567"
+                  placeholder="Ej: 3001234567 o +1 3055550199"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>

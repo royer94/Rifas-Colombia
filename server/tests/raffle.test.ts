@@ -188,7 +188,7 @@ describe('Flujo completo de Rifas Colombia', () => {
     assert.equal(createRes.status, 201);
     assert.equal(createRes.json.raffle.prizeImage, samplePng);
     assert.equal(createRes.json.raffle.organizerName, 'Roman Ramirez');
-    assert.equal(createRes.json.raffle.organizerPhone, '3014445566');
+    assert.equal(createRes.json.raffle.organizerPhone, '+573014445566');
     raffleId = createRes.json.raffle.id;
 
     const reg2 = await request('/api/admin/auth/register', {
@@ -246,7 +246,7 @@ describe('Flujo completo de Rifas Colombia', () => {
     assert.equal(publicBoard.status, 200);
     assert.equal(publicBoard.json.counts.pending, 2);
     assert.equal(publicBoard.json.raffle.organizerName, 'Roman Ramirez');
-    assert.equal(publicBoard.json.raffle.organizerPhone, '3014445566');
+    assert.equal(publicBoard.json.raffle.organizerPhone, '+573014445566');
 
     const expectedUnreserved = winnerRes === res1 ? '29' : '28';
     const numObj = publicBoard.json.numbers.find((n: any) => n.number === expectedUnreserved);
@@ -483,6 +483,40 @@ describe('Flujo completo de Rifas Colombia', () => {
     assert.deepEqual(
       myTickets.json.tickets.map((t: any) => t.number),
       ['007', '123', '456', '999']
+    );
+
+    // Comprador internacional (EE.UU. y España) puede apartar y consultar sus números
+    const usaReserve = await request('/api/public/raffles/mega-rifa-1000/reserve', {
+      method: 'POST',
+      body: JSON.stringify({
+        numbers: ['500'],
+        fullName: 'John Doe',
+        phone: '+1 305 555 0199',
+      }),
+    });
+    assert.equal(usaReserve.status, 201);
+    assert.equal(usaReserve.json.reservation.buyerPhone, '+13055550199');
+
+    const spainReserve = await request('/api/public/raffles/mega-rifa-1000/reserve', {
+      method: 'POST',
+      body: JSON.stringify({
+        numbers: ['501'],
+        fullName: 'Lucía García',
+        phone: '+34 612 345 678',
+      }),
+    });
+    assert.equal(spainReserve.status, 201);
+    assert.equal(spainReserve.json.reservation.buyerPhone, '+34612345678');
+
+    const usaLookup = await request('/api/public/raffles/mega-rifa-1000/my-tickets', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+1 (305) 555-0199' }),
+    });
+    assert.equal(usaLookup.status, 200);
+    assert.equal(usaLookup.json.found, true);
+    assert.deepEqual(
+      usaLookup.json.tickets.map((t: any) => t.number),
+      ['500']
     );
   });
 });

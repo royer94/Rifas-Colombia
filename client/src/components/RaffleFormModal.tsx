@@ -163,7 +163,9 @@ export function RaffleFormModal({
       return;
     }
     if (!cleanOrganizerPhone) {
-      setError('Ingresa el WhatsApp del organizador (celular colombiano válido de 10 dígitos, ej: 3001234567).');
+      setError(
+        'Ingresa el WhatsApp del organizador (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).'
+      );
       return;
     }
     if (paymentInstructions.trim().length < 5) {
@@ -502,15 +504,15 @@ export function RaffleFormModal({
               </label>
               <input
                 type="tel"
-                inputMode="numeric"
+                inputMode="tel"
                 required
                 value={organizerPhone}
                 onChange={(e) => setOrganizerPhone(e.target.value)}
-                placeholder="Ej: 3001234567"
+                placeholder="Ej: 3001234567 o +1 3055550199"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <p className="mt-1 text-xs text-slate-500">
-                10 dígitos (para contacto y recibir comprobantes de pago).
+                Con indicativo si es internacional (para contacto y comprobantes).
               </p>
             </div>
 

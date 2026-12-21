@@ -29,7 +29,8 @@ authRouter.post('/forgot', async (req, res, next) => {
     }
     if (!phone) {
       res.status(400).json({
-        error: 'Ingresa tu WhatsApp colombiano de 10 dígitos para poder contactarte (ej: 3001234567).',
+        error:
+          'Ingresa tu WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo de tu país).',
       });
       return;
     }
