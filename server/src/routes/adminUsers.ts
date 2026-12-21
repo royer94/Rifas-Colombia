@@ -185,7 +185,7 @@ adminUsersRouter.post('/:id/plan', async (req, res, next) => {
   try {
     const userId = Number(req.params.id);
     const plan = req.body?.plan === 'pro' ? 'pro' : 'free';
-    const maxRaffles = Number(req.body?.maxRaffles ?? (plan === 'pro' ? 999 : 1));
+    const maxRaffles = Number(req.body?.maxRaffles ?? (plan === 'pro' ? 3 : 1));
 
     if (!Number.isInteger(userId) || userId <= 0) {
       res.status(400).json({ error: 'Usuario inválido.' });

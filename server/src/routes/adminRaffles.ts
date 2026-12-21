@@ -298,29 +298,7 @@ adminRafflesRouter.get('/', async (req, res, next) => {
 adminRafflesRouter.post('/', async (req, res, next) => {
   try {
     const db = getDb();
-    if (req.admin!.username !== 'admin' && req.admin!.plan !== 'pro') {
-      const countRow = await db.queryOne<{ total: number | string }>(
-        'SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ?',
-        [req.admin!.id]
-      );
-      const currentCount = Number(countRow?.total ?? 0);
-      if (currentCount >= req.admin!.maxRaffles) {
-        res.status(403).json({
-          error: [
-            `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s). Mejora a Plan Pro y obtén todos estos beneficios:`,
-            '• Rifas ilimitadas activas al mismo tiempo',
-            '• Tableros de 50, 100 y 1.000 números',
-            '• Promociones en combo (ej: 3 números por $25.000)',
-            '• Premios adicionales / sorteos anticipados (secos)',
-            '• Vendedores y aliados con enlaces propios y cálculo automático de comisiones',
-            '• Comprobantes de pago dentro de la app',
-            '• Métricas de visitas, historial de actividad (auditoría) y exportación a CSV',
-          ].join('\n'),
-        });
-        return;
-      }
-    }
-
+    const isSuperAdmin = req.admin!.username === 'admin';
     const parsed = parseRafflePayload(req.body ?? {});
     if ('error' in parsed) {
       res.status(400).json({ error: parsed.error });
@@ -328,6 +306,54 @@ adminRafflesRouter.post('/', async (req, res, next) => {
     }
 
     const data = parsed.data;
+
+    if (!isSuperAdmin) {
+      if (req.admin!.plan !== 'pro') {
+        const countRow = await db.queryOne<{ total: number | string }>(
+          'SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ?',
+          [req.admin!.id]
+        );
+        const currentCount = Number(countRow?.total ?? 0);
+        if (currentCount >= req.admin!.maxRaffles) {
+          res.status(403).json({
+            error: [
+              `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s) en total. Mejora a Plan Pro ($19.900 COP/mes · $199.000/año) y obtén:`,
+              '• Hasta 3 rifas activas simultáneas (cupo extra por $7.000 COP)',
+              '• Tableros de 50, 100 y 1.000 números',
+              '• Promociones en combo (ej: 3 números por $25.000)',
+              '• Premios adicionales / sorteos anticipados (secos)',
+              '• Vendedores y aliados con enlaces propios y cálculo automático de comisiones',
+              '• Comprobantes de pago dentro de la app',
+              '• Métricas de visitas, historial de actividad (auditoría) y exportación a CSV',
+            ].join('\n'),
+          });
+          return;
+        }
+      } else if (data.status === 'active') {
+        const activeRow = await db.queryOne<{ total: number | string }>(
+          "SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ? AND status = 'active' AND cancelled_at IS NULL",
+          [req.admin!.id]
+        );
+        const activeCount = Number(activeRow?.total ?? 0);
+        if (activeCount >= req.admin!.maxRaffles) {
+          res.status(403).json({
+            error: `Ya tienes ${activeCount} de ${req.admin!.maxRaffles} rifa(s) activa(s) en tu Plan Pro. Cierra una rifa o adquiere un cupo adicional ($7.000 COP) para activar otra.`,
+          });
+          return;
+        }
+      }
+
+      // Fija nombre y WhatsApp del organizador al perfil de la cuenta
+      data.organizerName = req.admin!.displayName;
+      if (req.admin!.organizerPhone) {
+        data.organizerPhone = req.admin!.organizerPhone;
+      } else {
+        await db.execute('UPDATE admins SET organizer_phone = ? WHERE id = ?', [
+          data.organizerPhone,
+          req.admin!.id,
+        ]);
+      }
+    }
     let slug = data.customSlug;
 
     if (slug) {
@@ -405,6 +431,28 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
     }
 
     const data = parsed.data;
+    const isSuperAdmin = req.admin!.username === 'admin';
+    if (!isSuperAdmin) {
+      // Mantiene fijo el organizador y WhatsApp vinculados a la cuenta
+      data.organizerName = req.admin!.displayName;
+      if (req.admin!.organizerPhone) {
+        data.organizerPhone = req.admin!.organizerPhone;
+      }
+      // Si un usuario Pro reactiva una rifa (borrador/cerrada -> activa), validar tope de activas
+      if (req.admin!.plan === 'pro' && data.status === 'active' && existing.status !== 'active') {
+        const activeRow = await db.queryOne<{ total: number | string }>(
+          "SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ? AND status = 'active' AND cancelled_at IS NULL AND id != ?",
+          [req.admin!.id, raffleId]
+        );
+        const activeCount = Number(activeRow?.total ?? 0);
+        if (activeCount >= req.admin!.maxRaffles) {
+          res.status(403).json({
+            error: `Ya tienes ${activeCount} de ${req.admin!.maxRaffles} rifa(s) activa(s) en tu Plan Pro. Cierra una rifa o adquiere un cupo adicional ($7.000 COP) para activar otra.`,
+          });
+          return;
+        }
+      }
+    }
     const existingBoardSize = Number(existing.board_size ?? 100);
     const countsRow = await db.queryOne<{ total: number | string; paid_total: number | string }>(
       `SELECT COUNT(*) AS total,

@@ -278,7 +278,7 @@ export function AdminUsersPage() {
                             }`}
                           >
                             {u.plan === 'pro'
-                              ? 'Pro (ilimitado)'
+                              ? `Pro (máx. ${u.maxRaffles} activas)`
                               : `Gratis (máx. ${u.maxRaffles})`}
                           </span>
                         )}
@@ -293,23 +293,35 @@ export function AdminUsersPage() {
                       {u.username !== 'admin' && (
                         <>
                           {u.plan === 'pro' ? (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handlePlanChange(u.id, 'free', 1)}
-                              className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700"
-                            >
-                              Pasar a Gratis
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handlePlanChange(u.id, 'pro', (u.maxRaffles ?? 3) + 1)
+                                }
+                                className="rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-xs font-bold text-indigo-800"
+                              >
+                                +1 cupo ($7.000)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handlePlanChange(u.id, 'free', 1)}
+                                className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700"
+                              >
+                                Pasar a Gratis
+                              </button>
+                            </>
                           ) : (
                             <>
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => handlePlanChange(u.id, 'pro', 999)}
+                                onClick={() => handlePlanChange(u.id, 'pro', 3)}
                                 className="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1.5 text-xs font-bold text-white"
                               >
-                                Activar Pro
+                                Activar Pro (3 activas)
                               </button>
                               <button
                                 type="button"

@@ -123,11 +123,12 @@ authRouter.post('/login', async (req, res, next) => {
       password_hash: string;
       display_name: string;
       email: string;
+      organizer_phone: string;
       must_change_password: number;
       plan: string;
       max_raffles: number;
     }>(
-      'SELECT id, username, password_hash, display_name, email, must_change_password, plan, max_raffles FROM admins WHERE lower(username) = ?',
+      'SELECT id, username, password_hash, display_name, email, organizer_phone, must_change_password, plan, max_raffles FROM admins WHERE lower(username) = ?',
       [username]
     );
 
@@ -158,6 +159,7 @@ authRouter.post('/login', async (req, res, next) => {
         username: admin.username,
         displayName: admin.display_name,
         email: admin.email ?? '',
+        organizerPhone: admin.organizer_phone ?? '',
         mustChangePassword: Number(admin.must_change_password) === 1,
         plan: admin.plan === 'pro' ? 'pro' : 'free',
         maxRaffles: Number(admin.max_raffles ?? 1),
@@ -173,7 +175,16 @@ authRouter.post('/register', registerLimiter, async (req, res, next) => {
     const username = normalizeText(req.body?.username, 32).toLowerCase();
     const displayName = normalizeText(req.body?.displayName, 80);
     const email = normalizeText(req.body?.email, 160).toLowerCase();
+    const rawOrganizerPhone = normalizeText(req.body?.organizerPhone, 20);
+    const organizerPhone = rawOrganizerPhone ? normalizePhone(rawOrganizerPhone) : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (rawOrganizerPhone && !organizerPhone) {
+      res.status(400).json({
+        error: 'Ingresa un WhatsApp válido (ej: 3001234567 en Colombia o +1 3055550199 con indicativo).',
+      });
+      return;
+    }
 
     if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
       res.status(400).json({
@@ -218,9 +229,9 @@ authRouter.post('/register', registerLimiter, async (req, res, next) => {
     const passwordHash = bcrypt.hashSync(password, 12);
     const now = new Date().toISOString();
     const adminId = await db.insertReturningId(
-      `INSERT INTO admins (username, password_hash, display_name, email, must_change_password, plan, max_raffles, created_at)
-       VALUES (?, ?, ?, ?, 0, 'free', 1, ?)`,
-      [username, passwordHash, displayName, email, now]
+      `INSERT INTO admins (username, password_hash, display_name, email, organizer_phone, must_change_password, plan, max_raffles, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, 'free', 1, ?)`,
+      [username, passwordHash, displayName, email, organizerPhone ?? '', now]
     );
 
     const { rawToken, expiresAt } = await createSession(adminId);
@@ -232,6 +243,7 @@ authRouter.post('/register', registerLimiter, async (req, res, next) => {
         username,
         displayName,
         email,
+        organizerPhone: organizerPhone ?? '',
         mustChangePassword: false,
         plan: 'free',
         maxRaffles: 1,

@@ -9,6 +9,7 @@ export interface AdminProfile {
   username: string;
   displayName: string;
   email?: string;
+  organizerPhone?: string;
   mustChangePassword: boolean;
   plan?: 'free' | 'pro';
   maxRaffles?: number;

@@ -830,4 +830,79 @@ describe('Flujo completo de Rifas Colombia', () => {
     const revoked = await request('/api/admin/auth/me', { cookie: cookie2 });
     assert.equal(revoked.status, 401);
   });
+
+  it('fija organizador/WhatsApp al perfil y limita Plan Pro a 3 rifas activas por defecto', async () => {
+    // Re-inicia sesión como admin con la clave cambiada en la prueba anterior
+    const adminRelogin = await request('/api/admin/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: 'NuevaClaveSegura2026!' }),
+    });
+    assert.equal(adminRelogin.status, 200);
+    adminCookie = extractSessionCookie(adminRelogin.headers);
+
+    const reg = await request('/api/admin/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'pro_test',
+        displayName: 'Organizador Real',
+        organizerPhone: '3012223344',
+        password: 'ClaveSegura2026!',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const proCookie = extractSessionCookie(reg.headers);
+    const proUserId = reg.json.admin.id;
+
+    // Admin principal activa Plan Pro sin pasar maxRaffles -> debe quedar en 3
+    const activatePro = await request(`/api/admin/users/${proUserId}/plan`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ plan: 'pro' }),
+    });
+    assert.equal(activatePro.status, 200);
+    assert.equal(activatePro.json.maxRaffles, 3);
+
+    // Crea 3 rifas activas intentando enviar otro nombre/WhatsApp -> servidor fija los de la cuenta
+    for (let i = 1; i <= 3; i += 1) {
+      const r = await request('/api/admin/raffles', {
+        method: 'POST',
+        cookie: proCookie,
+        body: JSON.stringify({
+          name: `Rifa Pro ${i}`,
+          drawDate: '2026-12-30',
+          prizeText: `Premio ${i}`,
+          organizerName: 'Persona Prestada',
+          organizerPhone: '3999999999',
+          lotteryName: 'Lotería de Bogotá',
+          ticketPriceCop: 10000,
+          paymentInstructions: 'Nequi 3012223344',
+          releaseHours: 24,
+          status: 'active',
+        }),
+      });
+      assert.equal(r.status, 201);
+      assert.equal(r.json.raffle.organizerName, 'Organizador Real');
+      assert.equal(r.json.raffle.organizerPhone, '+573012223344');
+    }
+
+    // La 4ta rifa activa debe ser bloqueada con 403 mencionando $7.000
+    const r4 = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: proCookie,
+      body: JSON.stringify({
+        name: 'Rifa Pro 4 Bloqueada',
+        drawDate: '2026-12-30',
+        prizeText: 'Premio 4',
+        organizerName: 'Organizador Real',
+        organizerPhone: '3012223344',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        paymentInstructions: 'Nequi 3012223344',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r4.status, 403);
+    assert.match(r4.json.error, /7\.000/);
+  });
 });

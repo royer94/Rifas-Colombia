@@ -215,7 +215,7 @@ export function AdminDashboardPage({
                     }`}
                   >
                     {admin.plan === 'pro'
-                      ? 'Plan Pro · Ilimitado'
+                      ? `Plan Pro · máx. ${admin.maxRaffles ?? 3} activas`
                       : `Plan Gratis · ${raffles.length}/${admin.maxRaffles ?? 1} rifa(s)`}
                   </span>
                 )}
@@ -578,9 +578,19 @@ export function AdminDashboardPage({
         <RaffleFormModal
           initial={editingRaffle}
           defaultOrganizerName={admin.displayName}
+          defaultOrganizerPhone={admin.organizerPhone}
+          lockOrganizer={admin.username !== 'admin'}
           onClose={() => setShowRaffleModal(false)}
-          onSaved={() => {
+          onSaved={async () => {
             setShowRaffleModal(false);
+            if (admin.username !== 'admin' && !admin.organizerPhone) {
+              try {
+                const me = await apiFetch<{ admin: AdminProfile }>('/api/admin/auth/me');
+                onAdminUpdated(me.admin);
+              } catch {
+                // Silencioso
+              }
+            }
             fetchRaffles();
           }}
         />

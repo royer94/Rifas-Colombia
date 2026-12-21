@@ -40,6 +40,8 @@ export interface AdminRaffleFormInitial {
 interface RaffleFormModalProps {
   initial?: AdminRaffleFormInitial | null;
   defaultOrganizerName?: string;
+  defaultOrganizerPhone?: string;
+  lockOrganizer?: boolean;
   onClose: () => void;
   onSaved: (raffleId: number) => void;
 }
@@ -50,6 +52,8 @@ const OTHER_PRICE_VALUE = '__otro_precio__';
 export function RaffleFormModal({
   initial,
   defaultOrganizerName = '',
+  defaultOrganizerPhone = '',
+  lockOrganizer = false,
   onClose,
   onSaved,
 }: RaffleFormModalProps) {
@@ -75,9 +79,15 @@ export function RaffleFormModal({
   const [prizeImage, setPrizeImage] = useState(initial?.prizeImage ?? '');
   const [imageBusy, setImageBusy] = useState(false);
   const [organizerName, setOrganizerName] = useState(
-    initial?.organizerName || defaultOrganizerName || ''
+    lockOrganizer
+      ? defaultOrganizerName || initial?.organizerName || ''
+      : initial?.organizerName || defaultOrganizerName || ''
   );
-  const [organizerPhone, setOrganizerPhone] = useState(initial?.organizerPhone ?? '');
+  const [organizerPhone, setOrganizerPhone] = useState(
+    lockOrganizer && defaultOrganizerPhone
+      ? defaultOrganizerPhone
+      : initial?.organizerPhone ?? defaultOrganizerPhone ?? ''
+  );
 
   const [lotteryChoice, setLotteryChoice] = useState(
     initialIsKnownLottery ? initial?.lotteryName ?? COLOMBIAN_LOTTERIES[0] : OTHER_LOTTERY_VALUE
@@ -508,11 +518,19 @@ export function RaffleFormModal({
               <input
                 type="text"
                 required
+                readOnly={lockOrganizer}
                 value={organizerName}
                 onChange={(e) => setOrganizerName(e.target.value)}
                 placeholder="Ej: Juan Pérez o Fundación Esperanza"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className={`w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                  lockOrganizer ? 'bg-slate-100 text-slate-600 cursor-not-allowed' : ''
+                }`}
               />
+              {lockOrganizer && (
+                <p className="mt-1 text-xs text-slate-500">
+                  Vinculado al titular de esta cuenta.
+                </p>
+              )}
             </div>
 
             <div>
@@ -523,13 +541,20 @@ export function RaffleFormModal({
                 type="tel"
                 inputMode="tel"
                 required
+                readOnly={lockOrganizer && Boolean(defaultOrganizerPhone)}
                 value={organizerPhone}
                 onChange={(e) => setOrganizerPhone(e.target.value)}
                 placeholder="Ej: 3001234567 o +1 3055550199"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className={`w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                  lockOrganizer && defaultOrganizerPhone
+                    ? 'bg-slate-100 text-slate-600 cursor-not-allowed'
+                    : ''
+                }`}
               />
               <p className="mt-1 text-xs text-slate-500">
-                Con indicativo si es internacional (para contacto y comprobantes).
+                {lockOrganizer && defaultOrganizerPhone
+                  ? 'Fijo a tu cuenta para contacto y comprobantes.'
+                  : 'Se vinculará a tu cuenta al crear tu primera rifa (usa indicativo si es internacional).'}
               </p>
             </div>
 
