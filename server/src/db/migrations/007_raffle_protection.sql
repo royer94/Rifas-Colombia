@@ -1,0 +1,3 @@
+ALTER TABLE raffles ADD COLUMN cancelled_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE raffles ADD COLUMN cancelled_at TEXT NULL;
+ALTER TABLE raffles ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0;

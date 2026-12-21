@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  Archive,
+  Ban,
   Calendar,
   Check,
   Copy,
@@ -26,6 +28,10 @@ import { formatCop, formatDateCo } from '../utils/format';
 interface AdminRaffleItem extends AdminRaffleFormInitial {
   id: number;
   winningNumber: string | null;
+  isCancelled?: boolean;
+  cancelledReason?: string;
+  cancelledAt?: string | null;
+  isArchived?: boolean;
   counts: {
     available: number;
     pending: number;
@@ -51,6 +57,12 @@ export function AdminDashboardPage({
   const [error, setError] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [showArchived, setShowArchived] = useState(false);
+
+  const [cancellingRaffle, setCancellingRaffle] = useState<AdminRaffleItem | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const [showRaffleModal, setShowRaffleModal] = useState(false);
   const [editingRaffle, setEditingRaffle] = useState<AdminRaffleItem | null>(null);
@@ -71,7 +83,7 @@ export function AdminDashboardPage({
       const res = await apiFetch<{
         raffles: AdminRaffleItem[];
         pagination?: { page: number; totalPages: number };
-      }>(`/api/admin/raffles?page=${page}&limit=9`);
+      }>(`/api/admin/raffles?page=${page}&limit=9&archived=${showArchived ? '1' : '0'}`);
       setRaffles(res.raffles);
       setTotalPages(res.pagination?.totalPages ?? 1);
       setError('');
@@ -80,7 +92,7 @@ export function AdminDashboardPage({
     } finally {
       setLoading(false);
     }
-  }, [page]);
+  }, [page, showArchived]);
 
   useEffect(() => {
     fetchRaffles();
@@ -94,6 +106,42 @@ export function AdminDashboardPage({
       setTimeout(() => setCopiedSlug(null), 2000);
     } catch {
       window.prompt('Copia este enlace de tu rifa:', url);
+    }
+  };
+
+  const handleArchiveRaffle = async (raffle: AdminRaffleItem, archived: boolean) => {
+    try {
+      await apiFetch(`/api/admin/raffles/${raffle.id}/archive`, {
+        method: 'POST',
+        body: JSON.stringify({ archived }),
+      });
+      await fetchRaffles();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'No se pudo actualizar el archivo.');
+    }
+  };
+
+  const handleConfirmCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancellingRaffle) return;
+    if (cancelReason.trim().length < 5) {
+      setCancelError('Escribe el motivo de la cancelación (mínimo 5 caracteres).');
+      return;
+    }
+    setCancelBusy(true);
+    setCancelError('');
+    try {
+      await apiFetch(`/api/admin/raffles/${cancellingRaffle.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: cancelReason.trim() }),
+      });
+      setCancellingRaffle(null);
+      setCancelReason('');
+      await fetchRaffles();
+    } catch (err) {
+      setCancelError(err instanceof ApiError ? err.message : 'No se pudo cancelar la rifa.');
+    } finally {
+      setCancelBusy(false);
     }
   };
 
@@ -240,17 +288,45 @@ export function AdminDashboardPage({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingRaffle(null);
-              setShowRaffleModal(true);
-            }}
-            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold px-5 py-3 text-sm sm:text-base shadow-md transition"
-          >
-            <Plus className="w-5 h-5" />
-            <span>Nueva rifa</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex bg-slate-200/80 p-1 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setPage(1);
+                  setShowArchived(false);
+                }}
+                className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  !showArchived ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Activas y recientes
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPage(1);
+                  setShowArchived(true);
+                }}
+                className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+                  showArchived ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Archivadas
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRaffle(null);
+                setShowRaffleModal(true);
+              }}
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold px-5 py-3 text-sm sm:text-base shadow-md transition"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Nueva rifa</span>
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -293,18 +369,21 @@ export function AdminDashboardPage({
         {!loading && raffles.length > 0 && (
           <div className="grid gap-4 lg:grid-cols-2">
             {raffles.map((raffle) => {
-              const statusBadge =
-                raffle.status === 'active'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : raffle.status === 'draft'
-                  ? 'bg-slate-200 text-slate-700'
-                  : 'bg-amber-100 text-amber-900';
-              const statusLabel =
-                raffle.status === 'active'
-                  ? 'Activa'
-                  : raffle.status === 'draft'
-                  ? 'Borrador'
-                  : 'Cerrada';
+              const canDelete = raffle.counts.paid === 0 && raffle.counts.pending === 0;
+              const statusBadge = raffle.isCancelled
+                ? 'bg-rose-100 text-rose-800'
+                : raffle.status === 'active'
+                ? 'bg-emerald-100 text-emerald-800'
+                : raffle.status === 'draft'
+                ? 'bg-slate-200 text-slate-700'
+                : 'bg-amber-100 text-amber-900';
+              const statusLabel = raffle.isCancelled
+                ? 'Cancelada'
+                : raffle.status === 'active'
+                ? 'Activa'
+                : raffle.status === 'draft'
+                ? 'Borrador'
+                : 'Cerrada';
 
               return (
                 <article
@@ -411,26 +490,56 @@ export function AdminDashboardPage({
                       </Link>
                     )}
 
-                    <button
-                      type="button"
-                      title="Editar rifa"
-                      onClick={() => {
-                        setEditingRaffle(raffle);
-                        setShowRaffleModal(true);
-                      }}
-                      className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-slate-50 p-2.5 text-slate-700"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
+                    {!raffle.isCancelled && (
+                      <button
+                        type="button"
+                        title="Editar rifa"
+                        onClick={() => {
+                          setEditingRaffle(raffle);
+                          setShowRaffleModal(true);
+                        }}
+                        className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-slate-50 p-2.5 text-slate-700"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      title="Eliminar rifa"
-                      onClick={() => handleDeleteRaffle(raffle)}
-                      className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 p-2.5 text-slate-500"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {!raffle.isCancelled && !raffle.winningNumber && !canDelete && (
+                      <button
+                        type="button"
+                        title="Cancelar rifa con aviso público"
+                        onClick={() => {
+                          setCancellingRaffle(raffle);
+                          setCancelReason('');
+                          setCancelError('');
+                        }}
+                        className="inline-flex items-center justify-center rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 p-2.5 text-amber-900"
+                      >
+                        <Ban className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {(raffle.status === 'closed' || raffle.isCancelled) && (
+                      <button
+                        type="button"
+                        title={showArchived ? 'Restaurar a activas' : 'Archivar rifa'}
+                        onClick={() => handleArchiveRaffle(raffle, !showArchived)}
+                        className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-slate-100 p-2.5 text-slate-700"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {canDelete && (
+                      <button
+                        type="button"
+                        title="Eliminar rifa (solo sin ventas)"
+                        onClick={() => handleDeleteRaffle(raffle)}
+                        className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 p-2.5 text-slate-500"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -475,6 +584,68 @@ export function AdminDashboardPage({
             fetchRaffles();
           }}
         />
+      )}
+
+      {cancellingRaffle && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2 text-rose-700">
+                <Ban className="w-5 h-5" />
+                <h2 className="text-lg font-extrabold text-slate-900">Cancelar rifa</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancellingRaffle(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Esta rifa ya tiene participantes, por seguridad no se puede borrar. Al cancelarla, el
+              enlace público mostrará un aviso oficial con tu motivo y conservará el historial para
+              devoluciones.
+            </p>
+            {cancelError && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-800">
+                {cancelError}
+              </div>
+            )}
+            <form onSubmit={handleConfirmCancel} className="space-y-4">
+              <div>
+                <label className="block text-sm font-bold text-slate-800 mb-1">
+                  Motivo de la cancelación <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={5}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Ej: No se alcanzó el mínimo de boletas; contacta por WhatsApp para el reembolso."
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={cancelBusy}
+                  className="flex-1 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold py-3 text-sm"
+                >
+                  {cancelBusy ? 'Cancelando...' : 'Confirmar cancelación'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCancellingRaffle(null)}
+                  className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-700"
+                >
+                  Volver
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {showPasswordModal && (

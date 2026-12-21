@@ -60,6 +60,9 @@ interface PublicRaffleResponse {
     status: 'active' | 'closed';
     winningNumber: string | null;
     extraPrizes?: ExtraPrizeItem[];
+    isCancelled?: boolean;
+    cancelledReason?: string;
+    cancelledAt?: string | null;
     winnerName: string | null;
     winnerStatus: 'paid' | 'pending' | 'unclaimed' | null;
   };
@@ -569,10 +572,32 @@ export function PublicRafflePage() {
           )}
         </section>
 
-        {/* Ganador si la rifa está cerrada */}
+        {/* Ganador o cancelación si la rifa está cerrada */}
         {isClosed && (
-          <section className="rounded-3xl bg-gradient-to-r from-amber-50 to-yellow-50 border-2 border-amber-300 p-5 shadow-xs">
-            {raffle.winningNumber ? (
+          <section
+            className={`rounded-3xl border-2 p-5 shadow-xs ${
+              raffle.isCancelled
+                ? 'bg-rose-50 border-rose-300'
+                : 'bg-gradient-to-r from-amber-50 to-yellow-50 border-amber-300'
+            }`}
+          >
+            {raffle.isCancelled ? (
+              <div className="space-y-2">
+                <p className="font-extrabold text-rose-900 text-base sm:text-lg flex items-center gap-2">
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                  <span>Rifa cancelada por el organizador</span>
+                </p>
+                {raffle.cancelledReason && (
+                  <p className="text-sm text-rose-950 font-semibold">
+                    Motivo: {raffle.cancelledReason}
+                  </p>
+                )}
+                <p className="text-xs text-rose-800">
+                  Los registros de apartados y pagos se mantienen visibles en "Consultar mis números"
+                  para transparencia y devoluciones.
+                </p>
+              </div>
+            ) : raffle.winningNumber ? (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
                   <div className="w-14 h-14 rounded-2xl bg-amber-400 text-amber-950 flex items-center justify-center font-extrabold text-2xl shadow-sm shrink-0">

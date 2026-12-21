@@ -46,6 +46,9 @@ interface RaffleDbRow {
   winning_number: string | null;
   views_count?: number;
   extra_prizes?: string | null;
+  cancelled_reason?: string;
+  cancelled_at?: string | null;
+  is_archived?: number;
   created_at: string;
   updated_at: string;
 }
@@ -75,6 +78,10 @@ function toAdminRaffleDto(r: RaffleDbRow) {
     winningNumber: r.winning_number,
     viewsCount: Number(r.views_count ?? 0),
     extraPrizes: parseExtraPrizes(r.extra_prizes),
+    isCancelled: Boolean(r.cancelled_at),
+    cancelledReason: r.cancelled_reason ?? '',
+    cancelledAt: r.cancelled_at ?? null,
+    isArchived: Boolean(r.is_archived),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -228,19 +235,20 @@ adminRafflesRouter.get('/', async (req, res, next) => {
     await releaseExpiredNumbers(db);
 
     const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
+    const showArchived = req.query.archived === '1' ? 1 : 0;
     const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
     const limit = Math.min(48, Math.max(1, Number.parseInt(String(req.query.limit ?? '10'), 10) || 10));
 
     const totalRow = await db.queryOne<{ total: number | string }>(
-      'SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ?',
-      [req.admin!.id]
+      'SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ? AND is_archived = ?',
+      [req.admin!.id, showArchived]
     );
     const total = Number(totalRow?.total ?? 0);
 
     const limitSql = hasPagination ? ' LIMIT ? OFFSET ?' : '';
     const queryParams = hasPagination
-      ? [req.admin!.id, limit, (page - 1) * limit]
-      : [req.admin!.id];
+      ? [req.admin!.id, showArchived, limit, (page - 1) * limit]
+      : [req.admin!.id, showArchived];
 
     const rows = await db.query<
       RaffleDbRow & { pending_count: number | string; paid_count: number | string }
@@ -250,7 +258,7 @@ adminRafflesRouter.get('/', async (req, res, next) => {
               SUM(CASE WHEN rn.status = 'paid' THEN 1 ELSE 0 END) AS paid_count
        FROM raffles r
        LEFT JOIN raffle_numbers rn ON rn.raffle_id = r.id
-       WHERE r.admin_id = ?
+       WHERE r.admin_id = ? AND r.is_archived = ?
        GROUP BY r.id
        ORDER BY r.created_at DESC, r.id DESC${limitSql}`,
       queryParams
@@ -382,20 +390,49 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
     }
 
     const db = getDb();
+    if (existing.cancelled_at) {
+      res.status(400).json({ error: 'Una rifa cancelada no se puede editar.' });
+      return;
+    }
+
     const data = parsed.data;
     const existingBoardSize = Number(existing.board_size ?? 100);
-    if (data.boardSize !== existingBoardSize) {
-      const takenCountRow = await db.queryOne<{ total: number | string }>(
-        'SELECT COUNT(*) AS total FROM raffle_numbers WHERE raffle_id = ?',
-        [raffleId]
-      );
-      if (Number(takenCountRow?.total ?? 0) > 0) {
-        res.status(400).json({
-          error:
-            'No puedes cambiar el tamaño del tablero porque esta rifa ya tiene números apartados o pagados.',
-        });
-        return;
-      }
+    const countsRow = await db.queryOne<{ total: number | string; paid_total: number | string }>(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid_total
+       FROM raffle_numbers WHERE raffle_id = ?`,
+      [raffleId]
+    );
+    const takenTotal = Number(countsRow?.total ?? 0);
+    const paidTotal = Number(countsRow?.paid_total ?? 0);
+
+    if (data.boardSize !== existingBoardSize && takenTotal > 0) {
+      res.status(400).json({
+        error:
+          'No puedes cambiar el tamaño del tablero porque esta rifa ya tiene números apartados o pagados.',
+      });
+      return;
+    }
+
+    if (takenTotal > 0 && data.status === 'draft') {
+      res.status(400).json({
+        error: 'No puedes pasar a borrador una rifa que ya tiene números apartados o pagados.',
+      });
+      return;
+    }
+
+    if (
+      paidTotal > 0 &&
+      (data.ticketPriceCop !== Number(existing.ticket_price_cop) ||
+        data.lotteryName !== existing.lottery_name ||
+        data.drawDate !== existing.draw_date ||
+        data.prizeText !== existing.prize_text)
+    ) {
+      res.status(400).json({
+        error:
+          'No puedes cambiar el premio, lotería, fecha ni valor del puesto porque esta rifa ya tiene pagos confirmados.',
+      });
+      return;
     }
     const nextSlug = data.customSlug || existing.slug;
 
@@ -444,6 +481,13 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
       ]
     );
 
+    await recordAuditLog(db, {
+      raffleId,
+      actorName: req.admin!.displayName,
+      action: 'edit',
+      details: 'Actualizó la configuración de la rifa.',
+    });
+
     const updated = (await getOwnedRaffle(raffleId, req.admin!.id))!;
     res.json({
       raffle: toAdminRaffleDto(updated),
@@ -463,11 +507,99 @@ adminRafflesRouter.delete('/:id', async (req, res, next) => {
     }
 
     const db = getDb();
+    const takenCountRow = await db.queryOne<{ total: number | string }>(
+      'SELECT COUNT(*) AS total FROM raffle_numbers WHERE raffle_id = ?',
+      [raffleId]
+    );
+    if (Number(takenCountRow?.total ?? 0) > 0) {
+      res.status(409).json({
+        error:
+          'No puedes eliminar una rifa que ya tiene números apartados o pagados. Si necesitas suspenderla, usa "Cancelar rifa" o archívala cuando termine.',
+      });
+      return;
+    }
+
     await db.execute('DELETE FROM raffles WHERE id = ? AND admin_id = ?', [
       raffleId,
       req.admin!.id,
     ]);
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRafflesRouter.post('/:id/cancel', async (req, res, next) => {
+  try {
+    const raffleId = Number(req.params.id);
+    const existing = await getOwnedRaffle(raffleId, req.admin!.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (existing.cancelled_at) {
+      res.status(400).json({ error: 'Esta rifa ya fue cancelada.' });
+      return;
+    }
+    if (existing.winning_number) {
+      res.status(400).json({ error: 'No puedes cancelar una rifa que ya tiene número ganador.' });
+      return;
+    }
+
+    const reason = normalizeText(req.body?.reason, 300);
+    if (reason.length < 5) {
+      res.status(400).json({
+        error: 'Escribe el motivo de la cancelación (mínimo 5 caracteres) para informar a los participantes.',
+      });
+      return;
+    }
+
+    const db = getDb();
+    const now = new Date().toISOString();
+    await db.execute(
+      `UPDATE raffles
+       SET status = 'closed', cancelled_reason = ?, cancelled_at = ?, updated_at = ?
+       WHERE id = ? AND admin_id = ?`,
+      [reason, now, now, raffleId, req.admin!.id]
+    );
+
+    await recordAuditLog(db, {
+      raffleId,
+      actorName: req.admin!.displayName,
+      action: 'cancel',
+      details: `Canceló la rifa. Motivo: ${reason}`,
+    });
+
+    const updated = (await getOwnedRaffle(raffleId, req.admin!.id))!;
+    res.json({ ok: true, raffle: toAdminRaffleDto(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRafflesRouter.post('/:id/archive', async (req, res, next) => {
+  try {
+    const raffleId = Number(req.params.id);
+    const existing = await getOwnedRaffle(raffleId, req.admin!.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    const archived = req.body?.archived !== false;
+    if (archived && existing.status !== 'closed' && !existing.cancelled_at) {
+      res.status(400).json({ error: 'Solo puedes archivar rifas cerradas o canceladas.' });
+      return;
+    }
+
+    const db = getDb();
+    await db.execute('UPDATE raffles SET is_archived = ?, updated_at = ? WHERE id = ? AND admin_id = ?', [
+      archived ? 1 : 0,
+      new Date().toISOString(),
+      raffleId,
+      req.admin!.id,
+    ]);
+
+    res.json({ ok: true, isArchived: archived });
   } catch (err) {
     next(err);
   }
@@ -479,6 +611,10 @@ adminRafflesRouter.get('/:id', async (req, res, next) => {
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
       return;
     }
 
@@ -726,6 +862,10 @@ adminRafflesRouter.post('/:id/numbers/:number/confirm', async (req, res, next) =
       res.status(404).json({ error: 'Rifa no encontrada.' });
       return;
     }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
+      return;
+    }
     if (!isValidTicketNumberForBoard(number, Number(raffle.board_size ?? 100))) {
       res.status(400).json({ error: 'Número inválido.' });
       return;
@@ -795,6 +935,10 @@ adminRafflesRouter.post('/:id/numbers/:number/release', async (req, res, next) =
       res.status(404).json({ error: 'Rifa no encontrada.' });
       return;
     }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
+      return;
+    }
     if (!isValidTicketNumberForBoard(number, Number(raffle.board_size ?? 100))) {
       res.status(400).json({ error: 'Número inválido.' });
       return;
@@ -833,6 +977,10 @@ adminRafflesRouter.post('/:id/numbers/:number/reassign', async (req, res, next) 
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
       return;
     }
     if (!isValidTicketNumberForBoard(number, Number(raffle.board_size ?? 100))) {
@@ -949,6 +1097,10 @@ adminRafflesRouter.post('/:id/numbers/assign', async (req, res, next) => {
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
       return;
     }
 
@@ -1068,6 +1220,10 @@ adminRafflesRouter.post('/:id/buyers/:buyerId/confirm-all', async (req, res, nex
       res.status(404).json({ error: 'Rifa no encontrada.' });
       return;
     }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
+      return;
+    }
 
     const paymentMethod = normalizeText(req.body?.paymentMethod, 50);
     const db = getDb();
@@ -1126,6 +1282,10 @@ adminRafflesRouter.post('/:id/sellers', async (req, res, next) => {
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
       return;
     }
 
@@ -1198,6 +1358,10 @@ adminRafflesRouter.delete('/:id/sellers/:sellerId', async (req, res, next) => {
       res.status(404).json({ error: 'Rifa no encontrada.' });
       return;
     }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
+      return;
+    }
 
     const db = getDb();
     await db.execute('UPDATE raffle_numbers SET seller_id = NULL WHERE raffle_id = ? AND seller_id = ?', [
@@ -1221,6 +1385,10 @@ adminRafflesRouter.post('/:id/winner', async (req, res, next) => {
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
       return;
     }
 
@@ -1310,6 +1478,10 @@ adminRafflesRouter.get('/:id/export-csv', async (req, res, next) => {
     const raffle = await getOwnedRaffle(raffleId, req.admin!.id);
     if (!raffle) {
       res.status(404).json({ error: 'Rifa no encontrada.' });
+      return;
+    }
+    if (raffle.cancelled_at) {
+      res.status(400).json({ error: 'No puedes registrar ganador en una rifa cancelada.' });
       return;
     }
 

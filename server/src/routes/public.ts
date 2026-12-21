@@ -36,6 +36,8 @@ interface PublicRaffleRow {
   status: 'draft' | 'active' | 'closed';
   winning_number: string | null;
   extra_prizes?: string | null;
+  cancelled_reason?: string;
+  cancelled_at?: string | null;
 }
 
 class ConflictError extends Error {
@@ -67,7 +69,7 @@ publicRouter.get('/raffles', async (req, res, next) => {
     const limit = Math.min(48, Math.max(1, Number.parseInt(String(req.query.limit ?? '12'), 10) || 12));
 
     const totalRow = await db.queryOne<{ total: number | string }>(
-      "SELECT COUNT(*) AS total FROM raffles WHERE status IN ('active', 'closed')"
+      "SELECT COUNT(*) AS total FROM raffles WHERE status IN ('active', 'closed') AND cancelled_at IS NULL"
     );
     const total = Number(totalRow?.total ?? 0);
 
@@ -105,7 +107,7 @@ publicRouter.get('/raffles', async (req, res, next) => {
        FROM raffles r
        JOIN admins a ON a.id = r.admin_id
        LEFT JOIN raffle_numbers rn ON rn.raffle_id = r.id
-       WHERE r.status IN ('active', 'closed')
+       WHERE r.status IN ('active', 'closed') AND r.cancelled_at IS NULL
        GROUP BY r.id
        ORDER BY CASE WHEN r.status = 'active' THEN 0 ELSE 1 END, r.draw_date ASC, r.id DESC${limitSql}`,
       queryParams
@@ -198,7 +200,8 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
       `SELECT r.id, r.admin_id, r.slug, r.name, r.description, r.draw_date, r.prize_text, r.prize_image,
               r.organizer_name, r.organizer_phone, a.display_name AS admin_display_name,
               r.lottery_name, r.ticket_price_cop, r.board_size, r.combo_count, r.combo_price_cop,
-              r.payment_instructions, r.release_hours, r.status, r.winning_number, r.extra_prizes
+              r.payment_instructions, r.release_hours, r.status, r.winning_number, r.extra_prizes,
+              r.cancelled_reason, r.cancelled_at
        FROM raffles r
        JOIN admins a ON a.id = r.admin_id
        WHERE r.slug = ? AND r.status != 'draft'`,
@@ -297,6 +300,9 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
         status: raffle.status,
         winningNumber: raffle.winning_number,
         extraPrizes: parseExtraPrizes(raffle.extra_prizes),
+        isCancelled: Boolean(raffle.cancelled_at),
+        cancelledReason: raffle.cancelled_reason ?? '',
+        cancelledAt: raffle.cancelled_at ?? null,
         winnerName,
         winnerStatus,
       },
@@ -537,10 +543,11 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
         payment_instructions: string;
         release_hours: number;
         status: 'draft' | 'active' | 'closed';
+        cancelled_at: string | null;
       }>(
         `SELECT id, admin_id, slug, name, draw_date, prize_text, organizer_name, organizer_phone,
                 lottery_name, ticket_price_cop, board_size, combo_count, combo_price_cop,
-                payment_instructions, release_hours, status
+                payment_instructions, release_hours, status, cancelled_at
          FROM raffles
          WHERE slug = ?${lockSuffix}`,
         [slug]
@@ -548,6 +555,10 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
 
       if (!raffle || raffle.status === 'draft') {
         throw new NotFoundError('No encontramos esta rifa o aún no está publicada.');
+      }
+
+      if (raffle.cancelled_at) {
+        throw new BadRequestError('Esta rifa fue cancelada por el organizador y no acepta más apartados.');
       }
 
       if (raffle.status !== 'active') {

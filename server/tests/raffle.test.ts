@@ -634,4 +634,129 @@ describe('Flujo completo de Rifas Colombia', () => {
     assert.equal(detail.json.participants[0].proofImages.length, 1);
     assert.ok(detail.json.auditLogs.length >= 4);
   });
+
+  it('blinda borrado y edición con ventas, y permite cancelar con motivo y archivar', async () => {
+    // Crear rifa vacía -> se puede borrar mientras tenga 0 números
+    const emptyRaffle = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 'Rifa Vacia Borrable',
+        slug: 'rifa-vacia-borrable',
+        drawDate: '2026-12-30',
+        prizeText: 'Bono',
+        organizerName: 'Roman',
+        organizerPhone: '3001112233',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        paymentInstructions: 'Nequi 3001112233',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(emptyRaffle.status, 201);
+    const delEmpty = await request(`/api/admin/raffles/${emptyRaffle.json.raffle.id}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+    });
+    assert.equal(delEmpty.status, 200);
+
+    // Crear rifa con venta pagada -> bloquea DELETE y cambios críticos en PUT
+    const protRaffle = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 'Rifa Protegida',
+        slug: 'rifa-protegida',
+        drawDate: '2026-12-30',
+        prizeText: 'Televisor 65',
+        organizerName: 'Roman',
+        organizerPhone: '3001112233',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        paymentInstructions: 'Nequi 3001112233',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(protRaffle.status, 201);
+    const protId = protRaffle.json.raffle.id;
+
+    const assignPaid = await request(`/api/admin/raffles/${protId}/numbers/assign`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        numbers: ['05'],
+        fullName: 'Comprador Protegido',
+        phone: '3005556677',
+        markPaid: true,
+      }),
+    });
+    assert.equal(assignPaid.status, 201);
+
+    const delBlocked = await request(`/api/admin/raffles/${protId}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+    });
+    assert.equal(delBlocked.status, 409);
+
+    const editBlocked = await request(`/api/admin/raffles/${protId}`, {
+      method: 'PUT',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 'Rifa Protegida',
+        drawDate: '2026-12-30',
+        prizeText: 'Otro Premio Distinto',
+        organizerName: 'Roman',
+        organizerPhone: '3001112233',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 20000,
+        paymentInstructions: 'Nequi 3001112233',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(editBlocked.status, 400);
+
+    // Cancelar rifa con motivo -> pasa a cancelada, conserva datos y bloquea reservas/ganador
+    const cancelRes = await request(`/api/admin/raffles/${protId}/cancel`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ reason: 'Fuerza mayor, devolución total por WhatsApp.' }),
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelRes.json.raffle.isCancelled, true);
+
+    const publicCancelled = await request('/api/public/raffles/rifa-protegida');
+    assert.equal(publicCancelled.status, 200);
+    assert.equal(publicCancelled.json.raffle.isCancelled, true);
+    assert.match(publicCancelled.json.raffle.cancelledReason, /Fuerza mayor/);
+
+    const reserveBlocked = await request('/api/public/raffles/rifa-protegida/reserve', {
+      method: 'POST',
+      body: JSON.stringify({ numbers: ['06'], fullName: 'Tarde', phone: '3008889900' }),
+    });
+    assert.equal(reserveBlocked.status, 400);
+
+    const winnerBlocked = await request(`/api/admin/raffles/${protId}/winner`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ winningNumber: '05' }),
+    });
+    assert.equal(winnerBlocked.status, 400);
+
+    // Archivar rifa cancelada -> desaparece de la lista principal y aparece en ?archived=1
+    const archRes = await request(`/api/admin/raffles/${protId}/archive`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(archRes.status, 200);
+
+    const activeList = await request('/api/admin/raffles', { cookie: adminCookie });
+    assert.equal(activeList.json.raffles.some((r: any) => r.id === protId), false);
+
+    const archivedList = await request('/api/admin/raffles?archived=1', { cookie: adminCookie });
+    assert.equal(archivedList.json.raffles.some((r: any) => r.id === protId), true);
+  });
 });
