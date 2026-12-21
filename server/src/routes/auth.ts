@@ -15,10 +15,43 @@ import {
   requireAdmin,
   setSessionCookie,
 } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { sendPasswordResetEmail } from '../services/email.js';
 import { isValidEmail, normalizePhone, normalizeText } from '../utils/validation.js';
 
 export const authRouter = Router();
+
+const registerLimiter = createRateLimiter({
+  keyPrefix: 'auth-register',
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: 'Demasiados registros desde esta conexión. Intenta de nuevo más tarde.',
+});
+
+const forgotEmailLimiter = createRateLimiter({
+  keyPrefix: 'auth-forgot-email',
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: 'Demasiadas solicitudes de correo. Intenta de nuevo en unos minutos.',
+});
+
+const resetTokenLimiter = createRateLimiter({
+  keyPrefix: 'auth-reset-token',
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Demasiados intentos. Intenta de nuevo en unos minutos.',
+});
+
+function resolveAppOrigin(req: Parameters<typeof getClientIp>[0]): string {
+  const configured = process.env.APP_URL?.trim().replace(/\/+$/, '');
+  if (configured) {
+    return configured;
+  }
+  const proto = req.headers['x-forwarded-proto'] === 'http' ? 'http' : req.protocol || 'https';
+  const rawHost = String(req.headers.host || '').trim();
+  const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : 'localhost:5173';
+  return `${proto}://${safeHost}`;
+}
 
 authRouter.post('/forgot', async (req, res, next) => {
   try {
@@ -135,7 +168,7 @@ authRouter.post('/login', async (req, res, next) => {
   }
 });
 
-authRouter.post('/register', async (req, res, next) => {
+authRouter.post('/register', registerLimiter, async (req, res, next) => {
   try {
     const username = normalizeText(req.body?.username, 32).toLowerCase();
     const displayName = normalizeText(req.body?.displayName, 80);
@@ -252,10 +285,26 @@ authRouter.post('/change-password', requireAdmin, async (req, res, next) => {
     }
 
     const newHash = bcrypt.hashSync(newPassword, 12);
-    await db.execute('UPDATE admins SET password_hash = ?, must_change_password = 0 WHERE id = ?', [
-      newHash,
-      req.admin!.id,
-    ]);
+    const currentRawToken = req.cookies?.[SESSION_COOKIE_NAME];
+    const currentHash =
+      typeof currentRawToken === 'string' && currentRawToken.length >= 20
+        ? hashSessionToken(currentRawToken)
+        : '';
+
+    await db.withTransaction(async (tx) => {
+      await tx.execute(
+        'UPDATE admins SET password_hash = ?, must_change_password = 0 WHERE id = ?',
+        [newHash, req.admin!.id]
+      );
+      if (currentHash) {
+        await tx.execute('DELETE FROM sessions WHERE admin_id = ? AND id != ?', [
+          req.admin!.id,
+          currentHash,
+        ]);
+      } else {
+        await tx.execute('DELETE FROM sessions WHERE admin_id = ?', [req.admin!.id]);
+      }
+    });
 
     res.json({ ok: true });
   } catch (err) {
@@ -288,7 +337,7 @@ authRouter.put('/email', requireAdmin, async (req, res, next) => {
   }
 });
 
-authRouter.post('/forgot-email', async (req, res, next) => {
+authRouter.post('/forgot-email', forgotEmailLimiter, async (req, res, next) => {
   try {
     const email = normalizeText(req.body?.email, 160).toLowerCase();
     if (!isValidEmail(email)) {
@@ -325,9 +374,8 @@ authRouter.post('/forgot-email', async (req, res, next) => {
       [tokenHash, Number(admin.id), expiresAt, now.toISOString()]
     );
 
-    const proto = req.headers['x-forwarded-proto'] === 'http' ? 'http' : req.protocol || 'https';
-    const host = req.headers.host || 'localhost:5173';
-    const resetUrl = `${proto}://${host}/admin?reset_token=${rawToken}`;
+    const origin = resolveAppOrigin(req);
+    const resetUrl = `${origin}/admin?reset_token=${rawToken}`;
 
     const sent = await sendPasswordResetEmail({
       to: email,
@@ -350,7 +398,7 @@ authRouter.post('/forgot-email', async (req, res, next) => {
   }
 });
 
-authRouter.post('/reset-with-token', async (req, res, next) => {
+authRouter.post('/reset-with-token', resetTokenLimiter, async (req, res, next) => {
   try {
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';

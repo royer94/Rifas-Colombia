@@ -759,4 +759,75 @@ describe('Flujo completo de Rifas Colombia', () => {
     const archivedList = await request('/api/admin/raffles?archived=1', { cookie: adminCookie });
     assert.equal(archivedList.json.raffles.some((r: any) => r.id === protId), true);
   });
+
+  it('aplica CSP, tope de pendientes por comprador y revoca otras sesiones al cambiar clave', async () => {
+    // 1. Header Content-Security-Policy presente
+    const health = await request('/api/health');
+    assert.ok(health.headers.get('content-security-policy')?.includes("default-src 'self'"));
+
+    // 2. Tope de 15 números pendientes por comprador en una misma rifa
+    const capRaffle = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 'Rifa Tope Pendientes',
+        slug: 'rifa-tope-pendientes',
+        drawDate: '2026-12-30',
+        prizeText: 'Bicicleta',
+        organizerName: 'Roman',
+        organizerPhone: '3001112233',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 5000,
+        paymentInstructions: 'Nequi 3001112233',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(capRaffle.status, 201);
+
+    const sixteen = Array.from({ length: 16 }, (_, i) => String(i).padStart(2, '0'));
+    const blockedReserve = await request('/api/public/raffles/rifa-tope-pendientes/reserve', {
+      method: 'POST',
+      body: JSON.stringify({
+        numbers: sixteen,
+        fullName: 'Acaparador Test',
+        phone: '3120001122',
+      }),
+    });
+    assert.equal(blockedReserve.status, 400);
+    assert.match(blockedReserve.json.error, /máximo 15/i);
+
+    // 3. Dos sesiones activas: cambiar clave revoca la otra sesión pero mantiene la actual
+    const s1 = await request('/api/admin/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: process.env.ADMIN_SEED_PASSWORD ?? 'Rifas2026!' }),
+    });
+    assert.equal(s1.status, 200);
+    const cookie1 = extractSessionCookie(s1.headers);
+
+    const s2 = await request('/api/admin/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: process.env.ADMIN_SEED_PASSWORD ?? 'Rifas2026!' }),
+    });
+    assert.equal(s2.status, 200);
+    const cookie2 = extractSessionCookie(s2.headers);
+
+    const changePwd = await request('/api/admin/auth/change-password', {
+      method: 'POST',
+      cookie: cookie1,
+      body: JSON.stringify({
+        currentPassword: process.env.ADMIN_SEED_PASSWORD ?? 'Rifas2026!',
+        newPassword: 'NuevaClaveSegura2026!',
+      }),
+    });
+    assert.equal(changePwd.status, 200);
+
+    // La sesión actual sigue activa
+    const stillValid = await request('/api/admin/auth/me', { cookie: cookie1 });
+    assert.equal(stillValid.status, 200);
+
+    // La otra sesión fue invalidada
+    const revoked = await request('/api/admin/auth/me', { cookie: cookie2 });
+    assert.equal(revoked.status, 401);
+  });
 });

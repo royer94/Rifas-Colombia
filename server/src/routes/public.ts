@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db/connection.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import { parseExtraPrizes, recordAuditLog } from '../services/audit.js';
 import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../services/expiration.js';
 import {
@@ -13,6 +14,32 @@ import {
 } from '../utils/validation.js';
 
 export const publicRouter = Router();
+
+const MAX_PENDING_PER_BUYER = Math.max(
+  1,
+  Number.parseInt(process.env.MAX_PENDING_PER_BUYER ?? '15', 10) || 15
+);
+
+const myTicketsLimiter = createRateLimiter({
+  keyPrefix: 'pub-my-tickets',
+  windowMs: 5 * 60 * 1000,
+  max: 25,
+  message: 'Demasiadas consultas seguidas. Espera un momento e intenta de nuevo.',
+});
+
+const proofLimiter = createRateLimiter({
+  keyPrefix: 'pub-proof',
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: 'Has enviado varios comprobantes seguidos. Espera unos minutos e intenta de nuevo.',
+});
+
+const reserveLimiter = createRateLimiter({
+  keyPrefix: 'pub-reserve',
+  windowMs: 5 * 60 * 1000,
+  max: 20,
+  message: 'Demasiados intentos de apartado seguidos. Espera un momento e intenta de nuevo.',
+});
 
 interface PublicRaffleRow {
   id: number;
@@ -320,7 +347,7 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
   }
 });
 
-publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
+publicRouter.post('/raffles/:slug/my-tickets', myTicketsLimiter, async (req, res, next) => {
   try {
     const slug = normalizeText(req.params.slug, 80).toLowerCase();
     const phone = normalizePhone(req.body?.phone);
@@ -405,7 +432,7 @@ publicRouter.post('/raffles/:slug/my-tickets', async (req, res, next) => {
   }
 });
 
-publicRouter.post('/raffles/:slug/proof', async (req, res, next) => {
+publicRouter.post('/raffles/:slug/proof', proofLimiter, async (req, res, next) => {
   try {
     const slug = normalizeText(req.params.slug, 80).toLowerCase();
     const phone = normalizePhone(req.body?.phone);
@@ -489,7 +516,7 @@ publicRouter.post('/raffles/:slug/proof', async (req, res, next) => {
   }
 });
 
-publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
+publicRouter.post('/raffles/:slug/reserve', reserveLimiter, async (req, res) => {
   const slug = normalizeText(req.params.slug, 80).toLowerCase();
   const rawNumbers: unknown[] = Array.isArray(req.body?.numbers) ? req.body.numbers : [];
   const fullName = normalizeText(req.body?.fullName, 100);
@@ -585,6 +612,23 @@ publicRouter.post('/raffles/:slug/reserve', async (req, res) => {
       const nowIso = now.toISOString();
 
       await releaseExpiredNumbersWithinTx(tx, raffleId);
+
+      // Evita acaparamiento: máximo de números pendientes simultáneos por comprador
+      const phoneVariants = getPhoneLookupVariants(phone);
+      const phonePlaceholders = phoneVariants.map(() => '?').join(',');
+      const pendingByPhoneRow = await tx.queryOne<{ total: number | string }>(
+        `SELECT COUNT(*) AS total
+         FROM raffle_numbers rn
+         JOIN buyers b ON b.id = rn.buyer_id
+         WHERE rn.raffle_id = ? AND rn.status = 'pending' AND b.phone IN (${phonePlaceholders})`,
+        [raffleId, ...phoneVariants]
+      );
+      const currentPending = Number(pendingByPhoneRow?.total ?? 0);
+      if (currentPending + uniqueNumbers.length > MAX_PENDING_PER_BUYER) {
+        throw new BadRequestError(
+          `Puedes tener máximo ${MAX_PENDING_PER_BUYER} números pendientes de pago al mismo tiempo en esta rifa.`
+        );
+      }
 
       const placeholders = uniqueNumbers.map(() => '?').join(',');
       const alreadyTaken = await tx.query<{ number: string }>(
