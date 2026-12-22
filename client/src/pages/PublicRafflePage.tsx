@@ -362,7 +362,12 @@ export function PublicRafflePage() {
   const { raffle, numbers, counts } = data;
   const isClosed = raffle.status === 'closed';
   const boardSize = raffle.boardSize ?? 100;
-  const boardRangeLabel = boardSize === 1000 ? '000 al 999' : boardSize === 50 ? '00 al 49' : '00 al 99';
+  const boardRangeLabel =
+    boardSize === 1000
+      ? '000 al 999'
+      : boardSize === 50
+      ? '50 puestos de doble oportunidad (00 al 99)'
+      : '00 al 99';
   const countdown = getDrawCountdown(raffle.drawDate, raffle.status);
 
   const proofWhatsAppMessage = confirmation
@@ -495,6 +500,13 @@ export function PublicRafflePage() {
             Gana quien tenga el número igual a las{' '}
             <strong>{boardSize === 1000 ? 'tres últimas cifras' : 'dos últimas cifras'}</strong>{' '}
             del premio mayor de <strong>{raffle.lotteryName}</strong> en la fecha del sorteo.
+            {boardSize === 50 && (
+              <>
+                {' '}
+                Cada puesto incluye <strong>2 números únicos al azar del 00 al 99</strong> (doble
+                oportunidad), así siempre hay ganador.
+              </>
+            )}
           </p>
 
           {raffle.comboCount && raffle.comboPriceCop && (

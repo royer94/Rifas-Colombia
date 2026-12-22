@@ -42,6 +42,7 @@ interface RaffleFormModalProps {
   defaultOrganizerName?: string;
   defaultOrganizerPhone?: string;
   lockOrganizer?: boolean;
+  allowThousandBoard?: boolean;
   onClose: () => void;
   onSaved: (raffleId: number) => void;
 }
@@ -54,6 +55,7 @@ export function RaffleFormModal({
   defaultOrganizerName = '',
   defaultOrganizerPhone = '',
   lockOrganizer = false,
+  allowThousandBoard = true,
   onClose,
   onSaved,
 }: RaffleFormModalProps) {
@@ -476,10 +478,18 @@ export function RaffleFormModal({
                 onChange={(e) => setBoardSize(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
-                <option value="50">50 números (00 al 49)</option>
+                <option value="50">50 puestos · Doble oportunidad (00 al 99 al azar)</option>
                 <option value="100">100 números (00 al 99)</option>
-                <option value="1000">1.000 números (000 al 999)</option>
+                {(allowThousandBoard || boardSize === '1000') && (
+                  <option value="1000">1.000 números (000 al 999)</option>
+                )}
               </select>
+              {!allowThousandBoard && (
+                <p className="mt-1 text-xs text-slate-500">
+                  En el plan Gratis puedes crear rifas de 50 o 100 casillas. Los tableros de 1.000
+                  están disponibles en el Plan Pro ($19.900 COP/mes).
+                </p>
+              )}
             </div>
 
             <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-3 space-y-2">

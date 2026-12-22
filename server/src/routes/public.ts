@@ -5,11 +5,14 @@ import { parseExtraPrizes, recordAuditLog } from '../services/audit.js';
 import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../services/expiration.js';
 import {
   calculateTotalCop,
+  findSpotForLotteryNumber,
   formatBoardNumber,
+  getPairForSpot,
   getPhoneLookupVariants,
   isValidTicketNumberForBoard,
   normalizePhone,
   normalizeText,
+  parseDoubleChancePairs,
   validatePrizeImage,
 } from '../utils/validation.js';
 
@@ -56,6 +59,7 @@ interface PublicRaffleRow {
   lottery_name: string;
   ticket_price_cop: number;
   board_size: number;
+  number_pairs_json?: string | null;
   combo_count: number | null;
   combo_price_cop: number | null;
   payment_instructions: string;
@@ -226,7 +230,8 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
     const raffle = await db.queryOne<PublicRaffleRow>(
       `SELECT r.id, r.admin_id, r.slug, r.name, r.description, r.draw_date, r.prize_text, r.prize_image,
               r.organizer_name, r.organizer_phone, a.display_name AS admin_display_name,
-              r.lottery_name, r.ticket_price_cop, r.board_size, r.combo_count, r.combo_price_cop,
+              r.lottery_name, r.ticket_price_cop, r.board_size, r.number_pairs_json,
+              r.combo_count, r.combo_price_cop,
               r.payment_instructions, r.release_hours, r.status, r.winning_number, r.extra_prizes,
               r.cancelled_reason, r.cancelled_at
        FROM raffles r
@@ -242,6 +247,7 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
 
     const raffleId = Number(raffle.id);
     const boardSize = Number(raffle.board_size ?? 100);
+    const numberPairs = parseDoubleChancePairs(raffle.number_pairs_json, boardSize);
     await releaseExpiredNumbers(db, raffleId);
 
     if (req.query.poll !== '1') {
@@ -279,20 +285,26 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
       const num = formatBoardNumber(i, boardSize);
       return {
         number: num,
+        pair: getPairForSpot(numberPairs, num),
         status: statusByNumber.get(num) ?? 'available',
       };
     });
 
+    const winningSpot =
+      raffle.winning_number && boardSize === 50
+        ? findSpotForLotteryNumber(numberPairs, raffle.winning_number)
+        : raffle.winning_number;
+
     let winnerName: string | null = null;
     let winnerStatus: 'paid' | 'pending' | 'unclaimed' | null = null;
 
-    if (raffle.status === 'closed' && raffle.winning_number) {
+    if (raffle.status === 'closed' && winningSpot) {
       const winnerRow = await db.queryOne<{ status: 'pending' | 'paid'; full_name: string }>(
         `SELECT rn.status, b.full_name
          FROM raffle_numbers rn
          JOIN buyers b ON b.id = rn.buyer_id
          WHERE rn.raffle_id = ? AND rn.number = ?`,
-        [raffleId, raffle.winning_number]
+        [raffleId, winningSpot]
       );
 
       if (!winnerRow) {
@@ -320,12 +332,14 @@ publicRouter.get('/raffles/:slug', async (req, res, next) => {
         lotteryName: raffle.lottery_name,
         ticketPriceCop: Number(raffle.ticket_price_cop),
         boardSize,
+        numberPairs,
         comboCount: raffle.combo_count !== null ? Number(raffle.combo_count) : null,
         comboPriceCop: raffle.combo_price_cop !== null ? Number(raffle.combo_price_cop) : null,
         paymentInstructions: raffle.payment_instructions,
         releaseHours: Number(raffle.release_hours),
         status: raffle.status,
         winningNumber: raffle.winning_number,
+        winningSpot,
         extraPrizes: parseExtraPrizes(raffle.extra_prizes),
         isCancelled: Boolean(raffle.cancelled_at),
         cancelledReason: raffle.cancelled_reason ?? '',

@@ -1,0 +1,1 @@
+ALTER TABLE raffles ADD COLUMN IF NOT EXISTS number_pairs_json TEXT DEFAULT NULL;

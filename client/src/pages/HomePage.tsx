@@ -51,7 +51,7 @@ const FAQS = [
   },
   {
     q: '¿Puedo empezar gratis?',
-    a: 'Sí. Al crear tu cuenta recibes el Plan Inicial Gratis con 1 rifa incluida y todas las funciones del tablero (50, 100 o 1.000 números, combos, WhatsApp y exportación a Excel).',
+    a: 'Sí. Al crear tu cuenta recibes el Plan Inicial Gratis con 1 rifa de 50 o 100 números (doble oportunidad en 50), combos, WhatsApp y exportación a Excel. Los tableros de 1.000 números están incluidos en el Plan Pro.',
   },
 ];
 
@@ -107,7 +107,8 @@ export function HomePage() {
 
             <p className="text-slate-600 text-base sm:text-lg leading-relaxed max-w-2xl">
               Deja atrás los cuadernos y las capturas rayadas. Publica tu rifa de{' '}
-              <strong className="text-slate-900">50, 100 o 1.000 números</strong>, comparte el
+              <strong className="text-slate-900">50 o 100 números gratis</strong> (y hasta{' '}
+              <strong className="text-slate-900">1.000 en Plan Pro</strong>), comparte el
               enlace por WhatsApp y controla apartados, pagos y ganadores en tiempo real.
             </p>
 
@@ -297,7 +298,7 @@ export function HomePage() {
             {
               icon: Sparkles,
               title: 'Tableros de 50, 100 o 1.000',
-              desc: 'Elige entre 50 puestos, 100 números (2 cifras) o 1.000 números (3 cifras), con combos promocionales.',
+              desc: 'Elige entre 50 puestos (doble oportunidad 00–99), 100 números (2 cifras) o 1.000 números (3 cifras, Plan Pro), con combos promocionales.',
             },
             {
               icon: Zap,
@@ -348,15 +349,19 @@ export function HomePage() {
                   Plan Inicial
                 </span>
                 <h4 className="mt-1 text-2xl font-extrabold text-slate-900">Gratis</h4>
+                <p className="mt-2 text-xl font-extrabold text-slate-900">
+                  $0 COP
+                  <span className="text-sm font-medium text-slate-500"> / siempre</span>
+                </p>
                 <p className="mt-1 text-sm text-slate-600">Ideal para probar o hacer tu primera rifa.</p>
                 <ul className="mt-4 space-y-2 text-sm text-slate-700">
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>1 rifa activa incluida</span>
+                    <span>1 rifa incluida</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Tablero en vivo 50, 100 o 1.000 números</span>
+                    <span>Tablero en vivo de 50 o 100 números</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -378,13 +383,17 @@ export function HomePage() {
                   Organizadores frecuentes
                 </span>
                 <h4 className="mt-1 text-2xl font-extrabold">Plan Pro</h4>
+                <p className="mt-2 text-xl font-extrabold text-white">
+                  $19.900 COP
+                  <span className="text-sm font-medium text-slate-300"> / mes · $199.000/año</span>
+                </p>
                 <p className="mt-1 text-sm text-slate-300">
                   Para quienes administran múltiples rifas o sorteos seguidos.
                 </p>
                 <ul className="mt-4 space-y-2 text-sm text-slate-200">
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Rifas ilimitadas en paralelo</span>
+                    <span>Hasta 3 rifas activas simultáneas (cupo extra $7.000 COP)</span>
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />

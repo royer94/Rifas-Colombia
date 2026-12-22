@@ -1,3 +1,7 @@
+import { randomInt } from 'node:crypto';
+
+export type NumberPair = [string, string];
+
 export const COLOMBIAN_LOTTERIES = [
   'Lotería de Bogotá',
   'Lotería de Medellín',
@@ -51,8 +55,92 @@ export function isValidTicketNumberForBoard(value: unknown, boardSize: number): 
   return /^[0-9]{2}$/.test(value);
 }
 
+/**
+ * Valida un número ganador de lotería para el tablero:
+ * en tableros de 50 puestos (doble oportunidad), la lotería igual juega del 00 al 99.
+ */
+export function isValidWinningNumberForBoard(value: unknown, boardSize: number): value is string {
+  if (typeof value !== 'string') return false;
+  if (boardSize === 1000) return /^[0-9]{3}$/.test(value);
+  return /^[0-9]{2}$/.test(value);
+}
+
 export function formatBoardNumber(index: number, boardSize: number): string {
   return String(index).padStart(boardSize === 1000 ? 3 : 2, '0');
+}
+
+export function generateRandomDoubleChancePairs(): NumberPair[] {
+  const pool = Array.from({ length: 100 }, (_, i) => String(i).padStart(2, '0'));
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = randomInt(0, i + 1);
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  const pairs: NumberPair[] = [];
+  for (let i = 0; i < 50; i++) {
+    const a = pool[i * 2];
+    const b = pool[i * 2 + 1];
+    pairs.push(a < b ? [a, b] : [b, a]);
+  }
+  return pairs;
+}
+
+export function getDefaultDoubleChancePairs(): NumberPair[] {
+  return Array.from({ length: 50 }, (_, i) => [
+    String(i).padStart(2, '0'),
+    String(i + 50).padStart(2, '0'),
+  ]);
+}
+
+export function parseDoubleChancePairs(raw: unknown, boardSize: number): NumberPair[] | null {
+  if (boardSize !== 50) return null;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length === 50) {
+        const seen = new Set<string>();
+        const out: NumberPair[] = [];
+        for (const entry of parsed) {
+          if (
+            !Array.isArray(entry) ||
+            entry.length !== 2 ||
+            !isValidTwoDigitNumber(entry[0]) ||
+            !isValidTwoDigitNumber(entry[1]) ||
+            seen.has(entry[0]) ||
+            seen.has(entry[1])
+          ) {
+            return getDefaultDoubleChancePairs();
+          }
+          seen.add(entry[0]);
+          seen.add(entry[1]);
+          out.push([entry[0], entry[1]]);
+        }
+        return out;
+      }
+    } catch {
+      return getDefaultDoubleChancePairs();
+    }
+  }
+  return getDefaultDoubleChancePairs();
+}
+
+export function getPairForSpot(
+  pairs: NumberPair[] | null,
+  spotNumber: string
+): NumberPair | null {
+  if (!pairs || !/^[0-4][0-9]$/.test(spotNumber)) return null;
+  return pairs[Number(spotNumber)] ?? null;
+}
+
+export function findSpotForLotteryNumber(
+  pairs: NumberPair[] | null,
+  lotteryNumber: string | null | undefined
+): string | null {
+  if (!pairs || !lotteryNumber) return null;
+  const idx = pairs.findIndex((p) => p[0] === lotteryNumber || p[1] === lotteryNumber);
+  if (idx === -1) return null;
+  return String(idx).padStart(2, '0');
 }
 
 export function calculateTotalCop(

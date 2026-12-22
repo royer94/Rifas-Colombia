@@ -118,7 +118,11 @@ interface AdminRaffleDetailResponse {
 
 const PAYMENT_METHODS = ['Nequi', 'Daviplata', 'Efectivo', 'Transferencia', 'Llave Bre-B'];
 
-export function AdminRaffleManagePage() {
+export function AdminRaffleManagePage({
+  allowThousandBoard = true,
+}: {
+  allowThousandBoard?: boolean;
+}) {
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<AdminRaffleDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -639,7 +643,7 @@ export function AdminRaffleManagePage() {
                 {(raffle.boardSize ?? 100) === 1000
                   ? '000–999'
                   : raffle.boardSize === 50
-                  ? '00–49'
+                  ? '50 puestos (00–99)'
                   : '00–99'}
               </span>
             </button>
@@ -1676,6 +1680,7 @@ export function AdminRaffleManagePage() {
       {showEditModal && (
         <RaffleFormModal
           initial={raffle}
+          allowThousandBoard={allowThousandBoard}
           onClose={() => setShowEditModal(false)}
           onSaved={() => {
             setShowEditModal(false);

@@ -10,12 +10,17 @@ import { releaseExpiredNumbers, releaseExpiredNumbersWithinTx } from '../service
 import {
   calculateTotalCop,
   csvEscape,
+  findSpotForLotteryNumber,
   formatBoardNumber,
+  generateRandomDoubleChancePairs,
+  getPairForSpot,
   isValidBoardSize,
   isValidDateYmd,
   isValidTicketNumberForBoard,
+  isValidWinningNumberForBoard,
   normalizePhone,
   normalizeText,
+  parseDoubleChancePairs,
   slugify,
   validatePrizeImage,
 } from '../utils/validation.js';
@@ -38,6 +43,7 @@ interface RaffleDbRow {
   lottery_name: string;
   ticket_price_cop: number;
   board_size: number;
+  number_pairs_json?: string | null;
   combo_count: number | null;
   combo_price_cop: number | null;
   payment_instructions: string;
@@ -54,6 +60,7 @@ interface RaffleDbRow {
 }
 
 function toAdminRaffleDto(r: RaffleDbRow) {
+  const boardSize = Number(r.board_size ?? 100);
   return {
     id: Number(r.id),
     slug: r.slug,
@@ -66,7 +73,8 @@ function toAdminRaffleDto(r: RaffleDbRow) {
     organizerPhone: r.organizer_phone ?? '',
     lotteryName: r.lottery_name,
     ticketPriceCop: Number(r.ticket_price_cop),
-    boardSize: Number(r.board_size ?? 100),
+    boardSize,
+    numberPairs: parseDoubleChancePairs(r.number_pairs_json, boardSize),
     comboCount: r.combo_count !== null && r.combo_count !== undefined ? Number(r.combo_count) : null,
     comboPriceCop:
       r.combo_price_cop !== null && r.combo_price_cop !== undefined
@@ -309,6 +317,13 @@ adminRafflesRouter.post('/', async (req, res, next) => {
 
     if (!isSuperAdmin) {
       if (req.admin!.plan !== 'pro') {
+        if (data.boardSize === 1000) {
+          res.status(403).json({
+            error:
+              'Los tableros de 1.000 números están disponibles únicamente en el Plan Pro ($19.900 COP/mes · $199.000/año). En tu plan Gratuito puedes crear rifas de 50 o 100 números.',
+          });
+          return;
+        }
         const countRow = await db.queryOne<{ total: number | string }>(
           'SELECT COUNT(*) AS total FROM raffles WHERE admin_id = ?',
           [req.admin!.id]
@@ -317,7 +332,7 @@ adminRafflesRouter.post('/', async (req, res, next) => {
         if (currentCount >= req.admin!.maxRaffles) {
           res.status(403).json({
             error: [
-              `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s) en total. Mejora a Plan Pro ($19.900 COP/mes · $199.000/año) y obtén:`,
+              `Tu plan Gratuito permite hasta ${req.admin!.maxRaffles} rifa(s) de 50 o 100 números. Mejora a Plan Pro ($19.900 COP/mes · $199.000/año) y obtén:`,
               '• Hasta 3 rifas activas simultáneas (cupo extra por $7.000 COP)',
               '• Tableros de 50, 100 y 1.000 números',
               '• Promociones en combo (ej: 3 números por $25.000)',
@@ -369,13 +384,15 @@ adminRafflesRouter.post('/', async (req, res, next) => {
     }
 
     const now = new Date().toISOString();
+    const numberPairsJson =
+      data.boardSize === 50 ? JSON.stringify(generateRandomDoubleChancePairs()) : null;
     const insertedId = await db.insertReturningId(
       `INSERT INTO raffles (
          admin_id, slug, name, description, draw_date, prize_text, prize_image,
          organizer_name, organizer_phone, lottery_name,
-         ticket_price_cop, board_size, combo_count, combo_price_cop,
+         ticket_price_cop, board_size, number_pairs_json, combo_count, combo_price_cop,
          payment_instructions, release_hours, status, extra_prizes, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.admin!.id,
         slug,
@@ -389,6 +406,7 @@ adminRafflesRouter.post('/', async (req, res, next) => {
         data.lotteryName,
         data.ticketPriceCop,
         data.boardSize,
+        numberPairsJson,
         data.comboCount,
         data.comboPriceCop,
         data.paymentInstructions,
@@ -437,6 +455,13 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
       data.organizerName = req.admin!.displayName;
       if (req.admin!.organizerPhone) {
         data.organizerPhone = req.admin!.organizerPhone;
+      }
+      if (req.admin!.plan !== 'pro' && data.boardSize === 1000 && Number(existing.board_size ?? 100) !== 1000) {
+        res.status(403).json({
+          error:
+            'Los tableros de 1.000 números están disponibles únicamente en el Plan Pro ($19.900 COP/mes · $199.000/año). En tu plan Gratuito puedes usar tableros de 50 o 100 números.',
+        });
+        return;
       }
       // Si un usuario Pro reactiva una rifa (borrador/cerrada -> activa), validar tope de activas
       if (req.admin!.plan === 'pro' && data.status === 'active' && existing.status !== 'active') {
@@ -507,11 +532,17 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
     }
 
     const now = new Date().toISOString();
+    const nextNumberPairsJson =
+      data.boardSize === 50
+        ? existingBoardSize === 50 && existing.number_pairs_json
+          ? existing.number_pairs_json
+          : JSON.stringify(generateRandomDoubleChancePairs())
+        : null;
     await db.execute(
       `UPDATE raffles
        SET slug = ?, name = ?, description = ?, draw_date = ?, prize_text = ?,
            prize_image = ?, organizer_name = ?, organizer_phone = ?, lottery_name = ?,
-           ticket_price_cop = ?, board_size = ?, combo_count = ?, combo_price_cop = ?,
+           ticket_price_cop = ?, board_size = ?, number_pairs_json = ?, combo_count = ?, combo_price_cop = ?,
            payment_instructions = ?, release_hours = ?, status = ?, extra_prizes = ?, updated_at = ?
        WHERE id = ? AND admin_id = ?`,
       [
@@ -526,6 +557,7 @@ adminRafflesRouter.put('/:id', async (req, res, next) => {
         data.lotteryName,
         data.ticketPriceCop,
         data.boardSize,
+        nextNumberPairsJson,
         data.comboCount,
         data.comboPriceCop,
         data.paymentInstructions,
@@ -787,6 +819,7 @@ adminRafflesRouter.get('/:id', async (req, res, next) => {
         ? Number(raffle.combo_price_cop)
         : null;
     const boardSize = Number(raffle.board_size ?? 100);
+    const numberPairs = parseDoubleChancePairs(raffle.number_pairs_json, boardSize);
 
     for (const entry of buyersMap.values()) {
       if (entry.pendingNumbers.length === 0) entry.status = 'paid';
@@ -803,15 +836,18 @@ adminRafflesRouter.get('/:id', async (req, res, next) => {
     const numbers = Array.from({ length: boardSize }, (_, i) => {
       const num = formatBoardNumber(i, boardSize);
       const hit = byNumber.get(num);
+      const pair = getPairForSpot(numberPairs, num);
       if (!hit) {
         return {
           number: num,
+          pair,
           status: 'available' as const,
           buyer: null,
         };
       }
       return {
         number: num,
+        pair,
         status: hit.status,
         paymentMethod: hit.payment_method,
         paymentProof: hit.payment_proof ?? '',
@@ -1452,14 +1488,15 @@ adminRafflesRouter.post('/:id/winner', async (req, res, next) => {
     const winningNumber = req.body?.winningNumber;
     const prizeId = typeof req.body?.prizeId === 'string' ? req.body.prizeId.trim() : '';
     const boardSize = Number(raffle.board_size ?? 100);
-    if (!isValidTicketNumberForBoard(winningNumber, boardSize)) {
+    const numberPairs = parseDoubleChancePairs(raffle.number_pairs_json, boardSize);
+    if (!isValidWinningNumberForBoard(winningNumber, boardSize)) {
       res
         .status(400)
         .json({
           error:
             boardSize === 1000
               ? 'Ingresa un número ganador válido de tres cifras (000 a 999).'
-              : 'Ingresa un número ganador válido para este tablero.',
+              : 'Ingresa un número ganador válido de dos cifras (00 a 99).',
         });
       return;
     }
@@ -1501,21 +1538,27 @@ adminRafflesRouter.post('/:id/winner', async (req, res, next) => {
       });
     }
 
-    const winner = await db.queryOne<{
-      status: 'pending' | 'paid';
-      full_name: string;
-      phone: string;
-    }>(
-      `SELECT rn.status, b.full_name, b.phone
-       FROM raffle_numbers rn
-       JOIN buyers b ON b.id = rn.buyer_id
-       WHERE rn.raffle_id = ? AND rn.number = ?`,
-      [raffleId, winningNumber]
-    );
+    const winningSpot =
+      boardSize === 50 ? findSpotForLotteryNumber(numberPairs, winningNumber) : winningNumber;
+
+    const winner = winningSpot
+      ? await db.queryOne<{
+          status: 'pending' | 'paid';
+          full_name: string;
+          phone: string;
+        }>(
+          `SELECT rn.status, b.full_name, b.phone
+           FROM raffle_numbers rn
+           JOIN buyers b ON b.id = rn.buyer_id
+           WHERE rn.raffle_id = ? AND rn.number = ?`,
+          [raffleId, winningSpot]
+        )
+      : null;
 
     res.json({
       ok: true,
       winningNumber,
+      winningSpot,
       winner: winner
         ? {
             status: winner.status,

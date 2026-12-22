@@ -387,7 +387,80 @@ describe('Flujo completo de Rifas Colombia', () => {
     assert.equal(ogImg.status, 200);
     assert.equal(ogImg.headers.get('content-type'), 'image/png');
 
-    // otro_admin (plan free, max_raffles = 1) crea su 1ra rifa de 1000 números con combo 3x25000
+    // otro_admin (plan free) NO puede crear tablero de 1000 números
+    const r1Blocked1000 = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: secondAdminCookie,
+      body: JSON.stringify({
+        name: 'Mega Rifa 1000',
+        slug: 'mega-rifa-1000',
+        drawDate: '2026-12-28',
+        prizeText: 'Carro 0km',
+        organizerName: 'Otro Organizador',
+        organizerPhone: '3157778899',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        boardSize: 1000,
+        comboCount: 3,
+        comboPriceCop: 25000,
+        paymentInstructions: 'Nequi 3157778899',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r1Blocked1000.status, 403);
+
+    // otro_admin (plan free, max_raffles = 1) sí puede crear su 1ra rifa de 100 números
+    const r1Free = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: secondAdminCookie,
+      body: JSON.stringify({
+        name: 'Rifa Gratis 100',
+        slug: 'rifa-gratis-100',
+        drawDate: '2026-12-28',
+        prizeText: 'Premio Gratis',
+        organizerName: 'Otro Organizador',
+        organizerPhone: '3157778899',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        boardSize: 100,
+        paymentInstructions: 'Nequi 3157778899',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r1Free.status, 201);
+    assert.equal(r1Free.json.raffle.boardSize, 100);
+
+    // 2da rifa bloqueada por límite de Plan Gratis
+    const r2Blocked = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie: secondAdminCookie,
+      body: JSON.stringify({
+        name: 'Segunda Rifa Bloqueada',
+        drawDate: '2026-12-29',
+        prizeText: 'Premio 2',
+        organizerName: 'Otro Organizador',
+        organizerPhone: '3157778899',
+        lotteryName: 'Lotería de Bogotá',
+        ticketPriceCop: 10000,
+        paymentInstructions: 'Nequi 3157778899',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(r2Blocked.status, 403);
+
+    // Admin principal mejora a otro_admin a Plan Pro -> ya puede crear mega-rifa-1000 con combo 3x25000
+    const listUsers = await request('/api/admin/users', { cookie: adminCookie });
+    const otro = listUsers.json.users.find((u: any) => u.username === 'otro_admin');
+    const upgradeRes = await request(`/api/admin/users/${otro.id}/plan`, {
+      method: 'POST',
+      cookie: adminCookie,
+      body: JSON.stringify({ plan: 'pro', maxRaffles: 999 }),
+    });
+    assert.equal(upgradeRes.status, 200);
+
     const r1 = await request('/api/admin/raffles', {
       method: 'POST',
       cookie: secondAdminCookie,
@@ -412,53 +485,6 @@ describe('Flujo completo de Rifas Colombia', () => {
     assert.equal(r1.json.raffle.boardSize, 1000);
     assert.equal(r1.json.raffle.comboCount, 3);
     assert.equal(r1.json.raffle.comboPriceCop, 25000);
-
-    // 2da rifa bloqueada por límite de Plan Gratis
-    const r2Blocked = await request('/api/admin/raffles', {
-      method: 'POST',
-      cookie: secondAdminCookie,
-      body: JSON.stringify({
-        name: 'Segunda Rifa Bloqueada',
-        drawDate: '2026-12-29',
-        prizeText: 'Premio 2',
-        organizerName: 'Otro Organizador',
-        organizerPhone: '3157778899',
-        lotteryName: 'Lotería de Bogotá',
-        ticketPriceCop: 10000,
-        paymentInstructions: 'Nequi 3157778899',
-        releaseHours: 24,
-        status: 'active',
-      }),
-    });
-    assert.equal(r2Blocked.status, 403);
-
-    // Admin principal mejora a otro_admin a Plan Pro -> ya puede crear 2da rifa
-    const listUsers = await request('/api/admin/users', { cookie: adminCookie });
-    const otro = listUsers.json.users.find((u: any) => u.username === 'otro_admin');
-    const upgradeRes = await request(`/api/admin/users/${otro.id}/plan`, {
-      method: 'POST',
-      cookie: adminCookie,
-      body: JSON.stringify({ plan: 'pro', maxRaffles: 999 }),
-    });
-    assert.equal(upgradeRes.status, 200);
-
-    const r2Ok = await request('/api/admin/raffles', {
-      method: 'POST',
-      cookie: secondAdminCookie,
-      body: JSON.stringify({
-        name: 'Segunda Rifa Pro',
-        drawDate: '2026-12-29',
-        prizeText: 'Premio 2',
-        organizerName: 'Otro Organizador',
-        organizerPhone: '3157778899',
-        lotteryName: 'Lotería de Bogotá',
-        ticketPriceCop: 10000,
-        paymentInstructions: 'Nequi 3157778899',
-        releaseHours: 24,
-        status: 'active',
-      }),
-    });
-    assert.equal(r2Ok.status, 201);
 
     // Reserva 4 números de 3 cifras con combo 3x25000 -> total 35000 (1 combo + 1 suelto)
     const reserveRes = await request('/api/public/raffles/mega-rifa-1000/reserve', {
@@ -904,5 +930,102 @@ describe('Flujo completo de Rifas Colombia', () => {
     });
     assert.equal(r4.status, 403);
     assert.match(r4.json.error, /7\.000/);
+  });
+
+  it('genera 50 puestos de doble oportunidad al azar cubriendo 00-99 y resuelve ganador por pareja', async () => {
+    const reg = await request('/api/admin/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'doble_op_test',
+        password: 'Password2026!',
+        displayName: 'Org Doble',
+        organizerPhone: '3023334455',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const cookie = extractSessionCookie(reg.headers);
+
+    // En plan Gratis no se permite crear tableros de 1.000 números
+    const blocked1000 = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie,
+      body: JSON.stringify({
+        name: 'Rifa 1000 Bloqueada Gratis',
+        drawDate: '2026-12-30',
+        prizeText: 'Carro',
+        organizerName: 'Org Doble',
+        organizerPhone: '3023334455',
+        lotteryName: 'Lotería de Medellín',
+        ticketPriceCop: 10000,
+        boardSize: 1000,
+        paymentInstructions: 'Nequi 3023334455',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(blocked1000.status, 403);
+    assert.match(blocked1000.json.error, /1\.000/);
+
+    const create = await request('/api/admin/raffles', {
+      method: 'POST',
+      cookie,
+      body: JSON.stringify({
+        name: 'Rifa Doble Oportunidad',
+        drawDate: '2026-12-30',
+        prizeText: 'Moto',
+        organizerName: 'Org Doble',
+        organizerPhone: '3023334455',
+        lotteryName: 'Lotería de Medellín',
+        ticketPriceCop: 20000,
+        boardSize: 50,
+        paymentInstructions: 'Nequi 3023334455',
+        releaseHours: 24,
+        status: 'active',
+      }),
+    });
+    assert.equal(create.status, 201);
+    const raffle = create.json.raffle;
+    const pairs: Array<[string, string]> = raffle.numberPairs;
+    assert.equal(Array.isArray(pairs), true);
+    assert.equal(pairs.length, 50);
+
+    const flat = pairs.flat();
+    assert.equal(new Set(flat).size, 100);
+    for (let i = 0; i < 100; i++) {
+      assert.equal(flat.includes(String(i).padStart(2, '0')), true);
+    }
+
+    // Elegir un puesto que tenga al menos un número >= 50 para probar el rango completo 00-99
+    const spotIdx = pairs.findIndex((p) => Number(p[1]) >= 50);
+    assert.ok(spotIdx >= 0);
+    const spotNumber = String(spotIdx).padStart(2, '0');
+    const winningLotteryNumber = pairs[spotIdx][1];
+
+    const reserve = await request(`/api/public/raffles/${raffle.slug}/reserve`, {
+      method: 'POST',
+      body: JSON.stringify({
+        numbers: [spotNumber],
+        fullName: 'Ganador Doble',
+        phone: '3101112233',
+      }),
+    });
+    assert.equal(reserve.status, 201);
+
+    const winRes = await request(`/api/admin/raffles/${raffle.id}/winner`, {
+      method: 'POST',
+      cookie,
+      body: JSON.stringify({ winningNumber: winningLotteryNumber }),
+    });
+    assert.equal(winRes.status, 200);
+    assert.equal(winRes.json.winningNumber, winningLotteryNumber);
+    assert.equal(winRes.json.winningSpot, spotNumber);
+    assert.equal(winRes.json.winner?.fullName, 'Ganador Doble');
+
+    const pub = await request(`/api/public/raffles/${raffle.slug}`);
+    assert.equal(pub.status, 200);
+    assert.equal(pub.json.raffle.winningNumber, winningLotteryNumber);
+    assert.equal(pub.json.raffle.winningSpot, spotNumber);
+    assert.equal(pub.json.raffle.winnerName, 'Ganador Doble');
+    assert.deepEqual(pub.json.numbers[spotIdx].pair, pairs[spotIdx]);
   });
 });

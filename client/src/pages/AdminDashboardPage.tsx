@@ -580,6 +580,7 @@ export function AdminDashboardPage({
           defaultOrganizerName={admin.displayName}
           defaultOrganizerPhone={admin.organizerPhone}
           lockOrganizer={admin.username !== 'admin'}
+          allowThousandBoard={admin.username === 'admin' || admin.plan === 'pro'}
           onClose={() => setShowRaffleModal(false)}
           onSaved={async () => {
             setShowRaffleModal(false);

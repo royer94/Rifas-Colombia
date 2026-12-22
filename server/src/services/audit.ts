@@ -1,5 +1,5 @@
 import type { DbExecutor } from '../db/connection.js';
-import { isValidDateYmd, isValidTicketNumberForBoard, normalizeText } from '../utils/validation.js';
+import { isValidDateYmd, isValidWinningNumberForBoard, normalizeText } from '../utils/validation.js';
 
 export interface ExtraPrize {
   id: string;
@@ -54,7 +54,7 @@ export function validateExtraPrizes(
     const rawWin = item.winningNumber;
     let winningNumber: string | null = null;
     if (typeof rawWin === 'string' && rawWin.trim()) {
-      if (!isValidTicketNumberForBoard(rawWin.trim(), boardSize)) {
+      if (!isValidWinningNumberForBoard(rawWin.trim(), boardSize)) {
         return { ok: false, error: `Número ganador inválido en el premio "${title}".` };
       }
       winningNumber = rawWin.trim();

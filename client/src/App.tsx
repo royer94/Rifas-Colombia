@@ -59,7 +59,14 @@ function AdminRoutes() {
           />
         }
       />
-      <Route path="/rifas/:id" element={<AdminRaffleManagePage />} />
+      <Route
+        path="/rifas/:id"
+        element={
+          <AdminRaffleManagePage
+            allowThousandBoard={admin.username === 'admin' || admin.plan === 'pro'}
+          />
+        }
+      />
       <Route
         path="/usuarios"
         element={admin.username === 'admin' ? <AdminUsersPage /> : <Navigate to="/admin" replace />}
